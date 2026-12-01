@@ -1354,24 +1354,24 @@
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 16.59203162136004
+      "value": 16.591759131858524
     },
     "bound-digits": {
       "value": 8.516397921174416
     },
     "max-error": {
-      "value": 2.5583996008174088e-17
+      "value": 2.5600053218411466e-17
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 16.59203162136004
+      "value": 16.591759131858524
     },
     "bound-digits": {
       "value": 8.516397921174416
     },
     "max-error": {
-      "value": 2.5583996008174088e-17
+      "value": 2.5600053218411466e-17
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_PSI_m_half": {
