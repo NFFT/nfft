@@ -282,7 +282,7 @@ createDecisionClient({
   timeoutMs: 60000,          // whole call, across retries and fallbacks (Infinity: none; undefined: default)
   fallbackOn: undefined,     // default: every error except a caller abort; or a list of codes / (error) => boolean
   maxConcurrentChunks: 4,
-  hedge: undefined,          // e.g. { afterMs: 800 }, see below
+  hedge: false,              // e.g. { afterMs: 800 }, see below
   allowRefusals: false,
 });
 ```
@@ -382,7 +382,8 @@ decisions.addProvider('backup', { type: 'openrouter' });
 decisions.updateProvider('jev', { apiKey: rotatedKey });   // merge + rebuild, resets its circuits
 decisions.removeProvider('backup', { prune: true });       // and drop it from routes
 
-decisions.configure({ retry: { maxRetries: 0 }, attemptTimeoutMs: 5000, escalate: undefined, hedge: { afterMs: 500 } });
+decisions.configure({ retry: { maxRetries: 0 }, attemptTimeoutMs: 5000, escalate: false, hedge: { afterMs: 500 } });
+// omitted or undefined fields keep their value; escalate/hedge: false switch them off
 decisions.resetCircuits();                       // all, a provider, or one target
 
 decisions.status();

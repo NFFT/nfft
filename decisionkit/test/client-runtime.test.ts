@@ -163,7 +163,9 @@ describe('configure()', () => {
     expect(client.status().settings.timeoutMs).toBe(1000);
     client.configure({ timeoutMs: Infinity, escalate: { minConfidence: 0.5 }, hedge: { afterMs: 10 }, fallbackOn: ['server'], maxConcurrentChunks: 2 });
     expect(client.status().settings).toMatchObject({ timeoutMs: Infinity, escalate: { minConfidence: 0.5 }, hedge: { afterMs: 10 }, fallbackOn: ['server'], maxConcurrentChunks: 2 });
-    client.configure({ escalate: undefined, hedge: undefined });
+    client.configure({ escalate: undefined, hedge: undefined }); // undefined: unchanged
+    expect(client.status().settings).toMatchObject({ escalate: { minConfidence: 0.5 }, hedge: { afterMs: 10 } });
+    client.configure({ escalate: false, hedge: false }); // false: off
     expect(client.status().settings).toMatchObject({ escalate: undefined, hedge: undefined });
     await client.decide(ask);
     expect(clock.pendingTimers).toBe(0);

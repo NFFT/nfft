@@ -77,9 +77,11 @@ request, configuration) are never retried on the same target.
 Fail at configuration time when possible (unknown providers, targets without
 a model, duplicate targets, invalid policies, unknown names passed to
 `disable`), at request time before any network call otherwise (question
-validation, limits), and only then on the wire. `undefined` always means "the
-default" (for options read from env vars); "none" is spelled explicitly
-(`Infinity`, `false`, `[]`).
+validation, limits), and only then on the wire. `undefined` never switches
+anything off (options are often read from env vars that may be unset): in the
+config and per call it means the default, in `configure()` "unchanged". "None"
+is spelled explicitly: `Infinity` for time budgets, `false` for `escalate` /
+`hedge`, `[]` for fallbacks.
 
 Provider names in routes are deliberately not checked at compile time: the
 type cannot tell a literal typo from a `string[]` read from config, and the

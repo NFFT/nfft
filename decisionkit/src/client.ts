@@ -101,8 +101,10 @@ export interface DecisionClientConfig<Refusals extends boolean = false> {
   timeoutMs?: number | undefined;
   attemptTimeoutMs?: number;
   fallbackOn?: FallbackPolicy;
-  escalate?: EscalationPolicy | undefined;
-  hedge?: HedgePolicy | undefined;
+  /** Second opinions for unsure answers. Default: off (`false`/`undefined`). */
+  escalate?: EscalationPolicy | false | undefined;
+  /** Parallel requests for tail latency. Default: off (`false`/`undefined`). */
+  hedge?: HedgePolicy | false | undefined;
   /** Return per-question refusals (typed into every answer) instead of failing over. Default false. */
   allowRefusals?: Refusals;
   maxConcurrentChunks?: number;
@@ -221,8 +223,8 @@ export class DecisionClient<Refusals extends boolean = false> {
       timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       attemptTimeoutMs: config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
       fallbackOn: config.fallbackOn ?? defaultFallbackOn,
-      escalate: config.escalate,
-      hedge: config.hedge,
+      escalate: config.escalate || undefined,
+      hedge: config.hedge || undefined,
       allowRefusals: config.allowRefusals ?? false,
       maxConcurrentChunks: config.maxConcurrentChunks ?? 4,
     };
@@ -443,7 +445,10 @@ export class DecisionClient<Refusals extends boolean = false> {
     return name;
   }
 
-  /** Adjusts policies at runtime; omitted fields keep their current value. */
+  /**
+   * Adjusts policies at runtime. Omitted or `undefined` fields keep their
+   * current value; `escalate: false` / `hedge: false` switch those off.
+   */
   configure(patch: ConfigPatch): this {
     for (const key of ['allowRefusals', 'providers', 'route', 'routes', 'defaultRoute', 'hooks', 'onHookError', 'fetch', 'clock', 'random']) {
       if (key in patch) {
@@ -460,8 +465,8 @@ export class DecisionClient<Refusals extends boolean = false> {
     if (patch.timeoutMs !== undefined) next.timeoutMs = patch.timeoutMs;
     if (patch.attemptTimeoutMs !== undefined) next.attemptTimeoutMs = patch.attemptTimeoutMs;
     if (patch.fallbackOn !== undefined) next.fallbackOn = patch.fallbackOn;
-    if ('escalate' in patch) next.escalate = patch.escalate;
-    if ('hedge' in patch) next.hedge = patch.hedge;
+    if (patch.escalate !== undefined) next.escalate = patch.escalate || undefined;
+    if (patch.hedge !== undefined) next.hedge = patch.hedge || undefined;
     if (patch.maxConcurrentChunks !== undefined) next.maxConcurrentChunks = patch.maxConcurrentChunks;
     validateSettings(next);
     this.settings = next;
