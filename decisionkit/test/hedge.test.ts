@@ -234,13 +234,75 @@ describe('hedging edge cases', () => {
   it('the terminal error is thrown once nothing else can answer', async () => {
     const a = controllable('a', 0.9);
     const b = createMockProvider({ name: 'b', failures: ['not_found'] });
+    const { client, clock } = setup({ a: a.provider, b }, { fallbackOn: ['server', 'timeout'] });
+
+    const pending = client.decide(request);
+    await clock.advance(100); // b is hedged and fails with not_found
+    a.pending[0]!.reject(new DecisionError({ code: 'server', message: 'boom' }));
+
+    // a falls back to b, whose error does not fall back: as in a sequential call.
+    await expect(pending).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it("the earliest target's terminal error wins, as in a sequential call", async () => {
+    const a = controllable('a', 0.9);
+    const b = createMockProvider({ name: 'b', failures: ['not_found'] });
     const { client, clock } = setup({ a: a.provider, b }, { fallbackOn: ['timeout'] });
 
     const pending = client.decide(request);
     await clock.advance(100);
     a.pending[0]!.reject(new DecisionError({ code: 'server', message: 'boom' }));
 
-    await expect(pending).rejects.toMatchObject({ code: 'not_found' });
+    // A sequential call would have stopped at a's error and never asked b.
+    await expect(pending).rejects.toMatchObject({ code: 'server' });
+  });
+
+  it('a terminal error stops hedges started after it: their answers are not used', async () => {
+    const a = controllable('a', 0.9);
+    const b = controllable('b', 0.9);
+    const c = controllable('c', 0.95);
+    const { client, clock } = setup(
+      { a: a.provider, b: b.provider, c: c.provider },
+      { hedge: { afterMs: 100, maxParallel: 3 }, fallbackOn: ['timeout'] },
+    );
+
+    const pending = client.decide(request);
+    await clock.advance(200); // b and c are hedged
+    b.pending[0]!.reject(new DecisionError({ code: 'content_blocked', message: 'policy' }));
+    await flushMicrotasks();
+    expect(c.pending[0]!.aborted).toBe(true); // a sequential call never reaches c
+    expect(a.pending[0]!.aborted).toBe(false); // but would have had a's answer
+
+    a.pending[0]!.resolve();
+    const result = await pending;
+    expect(result.provider).toBe('a');
+    expect(result.attempts.map((x) => [x.target, x.error?.code])).toEqual([
+      ['b/mock-model', 'content_blocked'],
+      ['c/mock-model', 'aborted'],
+      ['a/mock-model', undefined],
+    ]);
+  });
+
+  it('an uncertain answer from a hedge after the terminal target is not returned', async () => {
+    const a = controllable('a', 0.6);
+    const b = controllable('b', 0.6);
+    const c = controllable('c', 0.6);
+    const { client, clock } = setup(
+      { a: a.provider, b: b.provider, c: c.provider },
+      { hedge: { afterMs: 100, maxParallel: 3 }, fallbackOn: ['timeout'], escalate: { minConfidence: 0.8 } },
+    );
+
+    const pending = client.decide(request);
+    await clock.advance(200);
+    c.pending[0]!.resolve(); // unsure, kept as a candidate
+    await flushMicrotasks();
+    b.pending[0]!.reject(new DecisionError({ code: 'content_blocked', message: 'policy' }));
+    await flushMicrotasks();
+    a.pending[0]!.resolve(); // unsure too, but a sequential call would end with it
+
+    const result = await pending;
+    expect(result.provider).toBe('a');
+    expect(result.escalated).toBe(true);
   });
 
   it('escalation starts the second opinion at once when a hedge slot is free, and names it', async () => {

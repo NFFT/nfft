@@ -285,9 +285,11 @@ started *in parallel*; the first good answer wins and the others are cancelled
 (recorded in `attempts` as `aborted`; cancellations never count against a
 circuit). A target that fails outright hands over immediately, as without
 hedging. `maxParallel` (default 2) caps the targets in flight. An error that
-must not fall back (see `fallbackOn`) stops further launches, but a target
-that is already running may still answer, so hedging never loses an answer
-the sequential call would have returned. With escalation, a hedge target that
+must not fall back (see `fallbackOn`) ends the route at that target, as in a
+sequential call: hedges started after it are cancelled and their answers are
+not used, while earlier targets still running may answer. So hedging never
+loses an answer the sequential call would have returned, and never returns
+one it would have refused. With escalation, a hedge target that
 is already running gives the second opinion, and an unsure hedge answer does
 not beat a primary that is still running: the primary is waited for. Hedging costs
 extra calls, so set `afterMs` around your primary's p95 latency.

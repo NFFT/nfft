@@ -677,7 +677,20 @@ export class DecisionClient<Refusals extends boolean = false> {
     const running = new Map<number, { abort: AbortController; promise: Promise<Settled> }>();
     let nextIndex = 0;
     let lastLaunchAt = started;
-    let escalated: { index: number; result: UntypedDecisionResult } | undefined;
+    // Answers too uncertain to return at once, by target index.
+    const escalations = new Map<number, UntypedDecisionResult>();
+    // A failure that must not fall back ends the route at its target: a
+    // sequential call would never reach the targets after it.
+    let terminal: DecisionError | undefined;
+    let terminalAt = Infinity;
+    /** The answer a sequential call would fall back to: the last uncertain one before the end of the route. */
+    const escalated = (): { index: number; result: UntypedDecisionResult } | undefined => {
+      let best: { index: number; result: UntypedDecisionResult } | undefined;
+      for (const [index, result] of escalations) {
+        if (index < terminalAt && (!best || index > best.index)) best = { index, result };
+      }
+      return best;
+    };
 
     const launch = (): void => {
       if (nextIndex >= targets.length) return;
@@ -714,16 +727,21 @@ export class DecisionClient<Refusals extends boolean = false> {
      * Cancels targets still running (a winner was found or the call ends).
      * Their in-flight attempts are recorded now, before the result is returned.
      */
-    const cancelRunning = (reason: string | DecisionError): void => {
-      if (running.size === 0) return;
+    const cancelRunning = (reason: string | DecisionError, which: (index: number) => boolean = () => true): void => {
+      const cancelled = [...running.keys()].filter(which);
+      if (cancelled.length === 0) return;
       const error = typeof reason === 'string' ? new DecisionError({ code: 'aborted', message: `cancelled: ${reason}` }) : reason;
+      const labels = new Set(cancelled.map((i) => this.label(targets[i]!)));
       const now = this.clock.now();
       for (const [record, startedAt] of inflight) {
+        if (!labels.has(record.target)) continue;
         attempts.push({ ...record, durationMs: now - startedAt, error });
+        inflight.delete(record);
       }
-      inflight.clear();
-      for (const run of running.values()) run.abort.abort(error);
-      running.clear();
+      for (const i of cancelled) {
+        running.get(i)!.abort.abort(error);
+        running.delete(i);
+      }
     };
 
     const finish = (result: UntypedDecisionResult, index: number, attempt: number, durationMs: number): UntypedDecisionResult => {
@@ -732,7 +750,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         ...result,
         targetIndex: index,
         requestId,
-        escalated: escalated !== undefined,
+        escalated: escalated() !== undefined,
         hedged,
         attempts: [...attempts],
         durationMs: this.clock.now() - started,
@@ -749,14 +767,11 @@ export class DecisionClient<Refusals extends boolean = false> {
     };
 
     const finishEscalated = (): UntypedDecisionResult => {
-      const { index, result } = escalated!;
+      const { index, result } = escalated()!;
       const record = [...attempts].reverse().find((a) => a.target === result.target && a.escalated);
       return finish(result, index, record?.attempt ?? 1, record?.durationMs ?? 0);
     };
 
-    // A target failed with an error that must not fall back: launch nothing
-    // more, but let targets already running (hedges) still answer.
-    let terminal: DecisionError | undefined;
     let hedged = false;
 
     try {
@@ -781,7 +796,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         if (stop) {
           // A second opinion that runs out of time keeps the first answer; a caller abort does not.
           cancelRunning(stop);
-          if (escalated && stop.code === 'timeout') return finishEscalated();
+          if (escalated() && stop.code === 'timeout') return finishEscalated();
           return fail(stop);
         }
 
@@ -805,18 +820,21 @@ export class DecisionClient<Refusals extends boolean = false> {
           const result = { ...outcome.result, attempts, durationMs: this.clock.now() - started };
           const next = this.nextEnabled(targets, nextIndex);
           const others = [...running.keys()].sort((x, y) => x - y);
-          if (escalate && !terminal && (next || others.length > 0) && shouldEscalate(escalate, result)) {
+          // After a terminal error an unsure answer is kept like in a sequential
+          // call (which would have escalated, then fallen back to it).
+          const hasSecondOpinion = terminal !== undefined || next !== undefined || others.length > 0;
+          if (escalate && hasSecondOpinion && shouldEscalate(escalate, result)) {
             for (const a of attempts) if (a.target === result.target && !a.error) a.escalated = true;
             // The second opinion comes from a later target already running (a
             // hedge), or from the next one, started now if a slot is free. An
             // earlier target still running (a slow primary) is waited for too:
             // a sequential call would have returned its answer.
             const later = others.find((i) => i > index);
-            const launchNow = later === undefined && next !== undefined && running.size < maxParallel;
+            const launchNow = !terminal && later === undefined && next !== undefined && running.size < maxParallel;
             const toIndex = later ?? (launchNow ? undefined : others[0]);
             const to = toIndex !== undefined ? targets[toIndex] : launchNow ? next : undefined;
             this.notify(call, 'onEscalate', { requestId, from: info(result), ...(to && { to: this.info(to) }) });
-            if (!escalated || index > escalated.index) escalated = { index, result };
+            escalations.set(index, result);
             if (launchNow) launch();
             continue;
           }
@@ -824,16 +842,16 @@ export class DecisionClient<Refusals extends boolean = false> {
         }
 
         const error = outcome.error;
-        if (!outcome.skipped && !this.shouldFallback(error, settings)) {
-          terminal ??= error;
-          // Hedging must not lose an answer the sequential call would get.
-          if (running.size > 0) continue;
-          if (escalated) return finishEscalated();
-          return fail(terminal);
+        if (!outcome.skipped && !this.shouldFallback(error, settings) && index < terminalAt) {
+          terminal = error;
+          terminalAt = index;
+          // Targets after this one are hedges a sequential call would never
+          // have started: stop them. Earlier ones may still answer.
+          cancelRunning(`${this.label(targets[index]!)} failed with ${error.code}, which does not fall back`, (i) => i > index);
         }
         if (terminal) {
           if (running.size > 0) continue;
-          if (escalated) return finishEscalated();
+          if (escalated()) return finishEscalated();
           return fail(terminal);
         }
         if (running.size < maxParallel) {
@@ -844,8 +862,8 @@ export class DecisionClient<Refusals extends boolean = false> {
           launch();
         }
       }
-      if (escalated) return finishEscalated();
-      return fail(new AllTargetsFailedError([...attempts]));
+      if (escalated()) return finishEscalated();
+      return fail(terminal ?? new AllTargetsFailedError([...attempts]));
     } finally {
       cancelRunning('the call ended');
       cancelDeadline();

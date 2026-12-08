@@ -44,9 +44,13 @@ implement the same interface.
 first. Sequential fallback is `maxParallel = 1`; hedging raises it and adds a
 timer. Rules that keep the two modes consistent:
 
-- A target failure that may fall back launches the next target; one that may
-  not (`fallbackOn`) stops launching, but targets already running may still
-  answer — hedging never loses an answer the sequential call would return.
+- A target failure that may fall back launches the next target. One that may
+  not (`fallbackOn`) ends the route at that target: nothing more is launched,
+  hedges after it are cancelled and their answers ignored, earlier targets
+  still running may answer. Hedging thus never loses an answer the sequential
+  call would return, and never returns one it would refuse.
+- An unsure answer (escalation) never beats a target before it that is still
+  running.
 - The first acceptable answer wins; the rest are cancelled and their
   in-flight attempts recorded as `aborted` (cancellation never counts against
   a circuit; probe permits are released).
@@ -80,6 +84,12 @@ replaces state atomically; in-flight calls keep the route they started with.
   assertions and real vendor error bodies (test/providers).
 - Router: virtual time (`test/helpers/clock.ts`) so retries, timeouts, hedging
   and deadlines are deterministic and fast.
+- Router model test (test/engine-model.test.ts): seeded random scenarios
+  checked against a plain reference implementation of the sequential
+  algorithm (exact target, escalation, duration, call counts) and against
+  invariants with hedging (settles, no leaked timers or calls, one attempt
+  record per call, success iff sequential success). `ENGINE_MODEL_SEEDS=10000`
+  for a deeper sweep.
 - End-to-end over real sockets (test/e2e) for what fakes cannot show: socket
   hang-ups, refused connections, HTML proxy errors.
 - Mutation testing (Stryker, run ad hoc) was used to find untested behaviour.
