@@ -35,6 +35,8 @@ interface Scenario {
   transientOnly: boolean;
   hedge?: { afterMs: number; maxParallel: number };
   timeoutMs?: number;
+  /** The caller aborts at this time. */
+  abortAt?: number;
 }
 
 function mulberry32(seed: number): () => number {
@@ -68,6 +70,7 @@ function generate(seed: number, hedging: boolean): Scenario {
     ...(hedging && { hedge: { afterMs: pick([60, 120, 200]), maxParallel: pick([2, 3]) } }),
     // Not multiples of 50, so the deadline never ties with a provider timer.
     ...(rnd() < 0.4 && { timeoutMs: pick([425, 975]) }),
+    ...(rnd() < 0.2 && { abortAt: pick([75, 330, 610]) }),
   };
 }
 
@@ -79,11 +82,19 @@ interface Expected {
   escalated?: boolean;
   errorCode?: string;
   durationMs: number;
-  calls: number[];
+  /** Provider calls per target (unknown after a caller abort). */
+  calls?: number[];
+}
+
+/** A caller abort ends the call with `aborted` whatever was kept, if it comes first. */
+function reference(s: Scenario): Expected {
+  const expected = sequential(s);
+  if (s.abortAt !== undefined && expected.durationMs > s.abortAt) return { ok: false, errorCode: 'aborted', durationMs: s.abortAt };
+  return expected;
 }
 
 /** The sequential algorithm, written as plainly as possible. */
-function reference(s: Scenario): Expected {
+function sequential(s: Scenario): Expected {
   const deadline = s.timeoutMs ?? Infinity;
   let t = 0;
   let escalated: { index: number } | undefined;
@@ -202,8 +213,11 @@ async function run(s: Scenario): Promise<Observed> {
 
   let done = false;
   const observed: Partial<Observed> = {};
+  const caller = new AbortController();
+  const cancelAbort = s.abortAt !== undefined ? clock.setTimer(() => caller.abort(), s.abortAt) : () => {};
   client
-    .decide({ input: 'x', questions: { spam: q.boolean('Spam?') } })
+    .decide({ input: 'x', questions: { spam: q.boolean('Spam?') } }, { signal: caller.signal })
+    .finally(cancelAbort)
     .then((result) => (observed.result = result as unknown as DecisionResult), (error: unknown) => (observed.error = error as DecisionError))
     .finally(() => (done = true));
   // Every scenario ends well within this horizon (4 targets x 2 calls x 400 ms).
@@ -224,6 +238,10 @@ function checkInvariants(s: Scenario, o: Observed, expected: Expected): void {
     expect(records.length, `t${i}: one attempt record per provider call`).toBe(calls.length);
   }
   if (s.timeoutMs !== undefined) expect(o.settledAt, 'settles by the deadline').toBeLessThanOrEqual(s.timeoutMs);
+  if (s.abortAt !== undefined) {
+    expect(o.settledAt, 'settles by the caller abort').toBeLessThanOrEqual(s.abortAt);
+    if (o.settledAt === s.abortAt) expect(o.error?.code, 'a caller abort wins over a kept answer').toBe('aborted');
+  }
   if (o.result) {
     expect(o.result.hedged, 'hedged iff onHedge fired').toBe(o.hedges > 0);
     expect(o.result.durationMs).toBe(o.settledAt);
@@ -241,13 +259,22 @@ function checkInvariants(s: Scenario, o: Observed, expected: Expected): void {
       expect(o.error?.code, 'error code').toBe(expected.errorCode);
     }
     expect(o.settledAt, 'duration').toBe(expected.durationMs);
-    expect(o.calls.map((c) => c.length), 'provider calls per target').toEqual(expected.calls);
-  } else if (s.timeoutMs === undefined) {
-    // Hedging may answer from another target, but never turns a success into a
-    // failure. (After a terminal error, a hedge already running may still
-    // answer where the sequential call would have failed.)
-    if (expected.ok || !s.transientOnly) expect(o.result !== undefined, 'hedged success iff sequential success').toBe(expected.ok);
-    if (expected.ok) expect(o.settledAt, 'hedging is never slower than the sequential call').toBeLessThanOrEqual(expected.durationMs);
+    if (expected.calls) expect(o.calls.map((c) => c.length), 'provider calls per target').toEqual(expected.calls);
+  } else if (s.abortAt === undefined) {
+    // Hedging may answer from another target, but never turns a success into
+    // a failure. The reverse needs no deadline (which hedging may beat) and no
+    // terminal errors: a later target may answer before an earlier hedge goes
+    // on to fail in a way that would have ended a sequential call.
+    if (expected.ok || (s.timeoutMs === undefined && !s.transientOnly)) {
+      expect(o.result !== undefined, 'hedged success iff sequential success').toBe(expected.ok);
+    }
+    // Never slower: every target starts no later than in the sequential call.
+    // (Not with retries near a deadline: a hedge started earlier may still
+    // have time for a retry the sequential call skips, and an unsure answer
+    // then waits for it.)
+    if (expected.ok && (s.maxRetries === 0 || s.timeoutMs === undefined)) {
+      expect(o.settledAt, 'hedging is never slower than the sequential call').toBeLessThanOrEqual(expected.durationMs);
+    }
     if (expected.ok && s.escalate) {
       if (referenceAnswerConfident(s, expected)) {
         expect((o.result!.answers['spam'] as { confidence: number }).confidence, 'a confident sequential answer stays confident').toBeGreaterThanOrEqual(MIN_CONFIDENCE);
@@ -306,6 +333,7 @@ describe('routing engine against a reference model', () => {
     expect(outcomes.filter((e) => e.errorCode === 'timeout').length).toBeGreaterThan(10);
     expect(outcomes.filter((e) => e.errorCode === 'all_targets_failed').length).toBeGreaterThan(10);
     expect(outcomes.filter((e) => e.errorCode === 'invalid_response').length).toBeGreaterThan(10);
+    expect(outcomes.filter((e) => e.errorCode === 'aborted').length).toBeGreaterThan(10);
     expect(outcomes.filter((e) => e.ok && e.index! > 0).length).toBeGreaterThan(30);
     expect(scenarios.filter((s) => s.targets.some((t) => t.some((st) => st.kind === 'hang'))).length).toBeGreaterThan(50);
   });
