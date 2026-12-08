@@ -13,6 +13,7 @@ export {
   type DecisionClientSettings,
   type EscalationPolicy,
   type FallbackPolicy,
+  type HedgePolicy,
   type TargetStatus,
   type UntypedDecisionResult,
 } from './client.js';
@@ -66,6 +67,7 @@ export type {
   EscalationEvent,
   FailureEvent,
   FallbackEvent,
+  HedgeEvent,
   SuccessEvent,
   TargetInfo,
   TargetSkippedEvent,

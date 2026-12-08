@@ -47,6 +47,17 @@ export type EscalationPolicy =
 /** A decision result without question-specific typing (refusals possible). */
 export type UntypedDecisionResult = DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>;
 
+/**
+ * Hedged requests: when the running target(s) have not answered after
+ * `afterMs`, start the next target in parallel and take the first answer
+ * (the others are cancelled). Trades extra calls for lower tail latency.
+ */
+export interface HedgePolicy {
+  afterMs: number;
+  /** Maximum targets in flight at once. Default 2. */
+  maxParallel?: number;
+}
+
 export type FallbackPolicy = readonly DecisionErrorCode[] | ((error: DecisionError) => boolean);
 
 export interface DecisionClientSettings {
@@ -64,6 +75,7 @@ export interface DecisionClientSettings {
    */
   fallbackOn: FallbackPolicy;
   escalate: EscalationPolicy | undefined;
+  hedge: HedgePolicy | undefined;
   /** Return per-question refusals instead of treating them as failures. Default false. */
   allowRefusals: boolean;
   /** Concurrent requests when questions exceed a target's per-request limit. Default 4. */
@@ -84,7 +96,8 @@ export interface DecisionClientConfig {
   timeoutMs?: number | undefined;
   attemptTimeoutMs?: number;
   fallbackOn?: FallbackPolicy;
-  escalate?: EscalationPolicy;
+  escalate?: EscalationPolicy | undefined;
+  hedge?: HedgePolicy | undefined;
   allowRefusals?: boolean;
   maxConcurrentChunks?: number;
   hooks?: DecisionHooks | readonly DecisionHooks[];
@@ -104,6 +117,7 @@ export interface DecideOptions {
   attemptTimeoutMs?: number;
   retry?: Partial<RetryPolicy>;
   escalate?: EscalationPolicy | false;
+  hedge?: HedgePolicy | false;
   allowRefusals?: boolean;
 }
 
@@ -168,6 +182,7 @@ export class DecisionClient {
       attemptTimeoutMs: config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
       fallbackOn: config.fallbackOn ?? ((error) => error.code !== 'aborted'),
       escalate: config.escalate,
+      hedge: config.hedge,
       allowRefusals: config.allowRefusals ?? false,
       maxConcurrentChunks: config.maxConcurrentChunks ?? 4,
     };
@@ -334,7 +349,7 @@ export class DecisionClient {
   }
 
   /** Adjusts policies at runtime; omitted fields keep their current value. */
-  configure(patch: Partial<Omit<DecisionClientConfig, 'providers' | 'route' | 'routes' | 'defaultRoute' | 'hooks' | 'fetch' | 'clock' | 'random'>>): this {
+  configure(patch: ConfigPatch): this {
     const next: DecisionClientSettings = { ...this.settings };
     if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
     if (patch.circuitBreaker) next.circuitBreaker = { ...this.settings.circuitBreaker, ...stripUndefined(patch.circuitBreaker) };
@@ -342,6 +357,7 @@ export class DecisionClient {
     if (patch.attemptTimeoutMs !== undefined) next.attemptTimeoutMs = patch.attemptTimeoutMs;
     if (patch.fallbackOn !== undefined) next.fallbackOn = patch.fallbackOn;
     if ('escalate' in patch) next.escalate = patch.escalate;
+    if ('hedge' in patch) next.hedge = patch.hedge;
     if (patch.allowRefusals !== undefined) next.allowRefusals = patch.allowRefusals;
     if (patch.maxConcurrentChunks !== undefined) next.maxConcurrentChunks = patch.maxConcurrentChunks;
     validateSettings(next);
@@ -472,7 +488,7 @@ export class DecisionClient {
     const attempts: AttemptRecord[] = [];
 
     const fail = (error: DecisionError): never => {
-      error.attempts = attempts;
+      error.attempts = [...attempts];
       emit(this.hooks, 'onFailure', { requestId, error, totalDurationMs: this.clock.now() - started });
       throw error;
     };
@@ -507,81 +523,149 @@ export class DecisionClient {
       return undefined;
     };
 
-    let escalated: DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>> | undefined;
-    try {
-      for (let index = 0; index < targets.length; index++) {
+    const hedge = options.hedge === false ? undefined : (options.hedge ?? settings.hedge);
+    const maxParallel = hedge ? Math.max(1, Math.floor(hedge.maxParallel ?? 2)) : 1;
+
+    // Targets are launched in route order. Sequentially, the next one starts
+    // only after the previous one failed; with hedging, also when the running
+    // ones have been quiet for `hedge.afterMs` (up to `maxParallel` at once).
+    const running = new Map<number, { abort: AbortController; promise: Promise<Settled> }>();
+    let nextIndex = 0;
+    let lastLaunchAt = started;
+    let escalated: { index: number; result: UntypedDecisionResult } | undefined;
+
+    const launch = (): void => {
+      if (nextIndex >= targets.length) return;
+      const index = nextIndex++;
+      const target = targets[index]!;
+      const abort = new AbortController();
+      const linked = anySignal([callSignal.signal, abort.signal]);
+      lastLaunchAt = this.clock.now();
+      const promise: Promise<Settled> = this.runTarget({
+        target,
+        index,
+        prepared,
+        requestId,
+        attempts,
+        signal: linked.signal,
+        interrupted,
+        allowRefusals,
+        retry: resolveRetryPolicy(settings.retry, target.retry, options.retry),
+        attemptTimeoutMs: options.attemptTimeoutMs ?? target.attemptTimeoutMs ?? settings.attemptTimeoutMs,
+        maxConcurrentChunks: settings.maxConcurrentChunks,
+      })
+        .then((outcome) => ({ kind: 'settled' as const, index, outcome }))
+        .finally(() => linked.dispose());
+      running.set(index, { abort, promise });
+    };
+
+    /** Cancels targets still running (a winner was found or the call ends). */
+    const cancelRunning = (reason: string): void => {
+      for (const [index, run] of running) {
         const target = targets[index]!;
-        const outcome = await this.runTarget({
-          target,
-          index,
-          prepared,
-          requestId,
-          attempts,
-          signal: callSignal.signal,
-          interrupted,
-          allowRefusals,
-          retry: resolveRetryPolicy(settings.retry, target.retry, options.retry),
-          attemptTimeoutMs: options.attemptTimeoutMs ?? target.attemptTimeoutMs ?? settings.attemptTimeoutMs,
-          maxConcurrentChunks: settings.maxConcurrentChunks,
+        const error = new DecisionError({
+          code: 'aborted',
+          message: `cancelled: ${reason}`,
+          provider: target.provider,
+          model: this.resolveModel(target) ?? '',
         });
+        attempts.push({ target: this.label(target), provider: target.provider, model: this.resolveModel(target) ?? '', attempt: 0, durationMs: 0, error });
+        run.abort.abort(error);
+      }
+      running.clear();
+    };
+
+    const finish = (result: UntypedDecisionResult, index: number, attempt: number, durationMs: number): UntypedDecisionResult => {
+      cancelRunning(`${result.target} answered first`);
+      const final = { ...result, attempts: [...attempts], durationMs: this.clock.now() - started };
+      emit(this.hooks, 'onSuccess', {
+        requestId,
+        target: info(final),
+        attempt,
+        targetIndex: index,
+        durationMs,
+        totalDurationMs: final.durationMs,
+      });
+      return final;
+    };
+
+    const finishEscalated = (): UntypedDecisionResult => {
+      const { index, result } = escalated!;
+      const record = [...attempts].reverse().find((a) => a.target === result.target && a.escalated);
+      return finish(result, index, record?.attempt ?? 1, record?.durationMs ?? 0);
+    };
+
+    try {
+      launch();
+      while (running.size > 0) {
+        const canHedge = hedge !== undefined && running.size < maxParallel && this.nextEnabled(targets, nextIndex) !== undefined;
+        let cancelHedgeTimer = (): void => {};
+        const contenders: Array<Promise<Settled>> = [...running.values()].map((r) => r.promise);
+        if (canHedge) {
+          const wait = Math.max(0, lastLaunchAt + hedge.afterMs - this.clock.now());
+          contenders.push(
+            new Promise<Settled>((resolve) => {
+              cancelHedgeTimer = this.clock.setTimer(() => resolve({ kind: 'hedge' }), wait);
+            }),
+          );
+        }
+        const settled = await Promise.race(contenders);
+        cancelHedgeTimer();
+
         const stop = interrupted();
-        if (stop) return fail(stop);
+        if (stop) {
+          cancelRunning(stop.message);
+          return fail(stop);
+        }
+
+        if (settled.kind === 'hedge') {
+          const from = [...running.keys()].map((i) => this.info(targets[i]!));
+          const to = this.nextEnabled(targets, nextIndex)!;
+          // Skip disabled targets so the hedge goes to a usable one.
+          while (nextIndex < targets.length && this.isDisabled(targets[nextIndex]!)) nextIndex++;
+          emit(this.hooks, 'onHedge', { requestId, from, to: this.info(to) });
+          launch();
+          continue;
+        }
+
+        const { index, outcome } = settled;
+        running.delete(index);
 
         if (outcome.ok) {
           const result = { ...outcome.result, attempts, durationMs: this.clock.now() - started };
-          const next = this.nextEnabled(targets, index + 1);
-          if (escalate && next && shouldEscalate(escalate, result)) {
+          const next = this.nextEnabled(targets, nextIndex);
+          if (escalate && (next || running.size > 0) && shouldEscalate(escalate, result)) {
             const last = [...attempts].reverse().find((a) => a.target === result.target && !a.error);
             if (last) last.escalated = true;
-            emit(this.hooks, 'onEscalate', { requestId, from: info(result), to: this.info(next) });
-            escalated = result;
+            emit(this.hooks, 'onEscalate', { requestId, from: info(result), ...(next && { to: this.info(next) }) });
+            if (!escalated || index > escalated.index) escalated = { index, result };
+            if (running.size === 0) launch();
             continue;
           }
-          emit(this.hooks, 'onSuccess', {
-            requestId,
-            target: info(result),
-            attempt: outcome.attempt,
-            targetIndex: index,
-            durationMs: outcome.durationMs,
-            totalDurationMs: result.durationMs,
-          });
-          return result;
+          return finish(result, index, outcome.attempt, outcome.durationMs);
         }
 
         const error = outcome.error;
         if (!outcome.skipped && !this.shouldFallback(error, settings)) {
-          if (escalated) return this.finishEscalated(escalated, requestId, started);
+          if (escalated) return finishEscalated();
+          cancelRunning(`${this.label(targets[index]!)} failed with ${error.code}`);
           return fail(error);
         }
-        const next = this.nextEnabled(targets, index + 1);
-        if (next && !outcome.skipped) {
-          emit(this.hooks, 'onFallback', { requestId, from: this.info(target), to: this.info(next), error });
+        if (running.size < maxParallel) {
+          const next = this.nextEnabled(targets, nextIndex);
+          if (next && !outcome.skipped) {
+            emit(this.hooks, 'onFallback', { requestId, from: this.info(targets[index]!), to: this.info(next), error });
+          }
+          launch();
         }
       }
-      if (escalated) return this.finishEscalated(escalated, requestId, started);
-      return fail(new AllTargetsFailedError(attempts));
+      if (escalated) return finishEscalated();
+      return fail(new AllTargetsFailedError([...attempts]));
     } finally {
+      cancelRunning('the call ended');
       cancelDeadline();
       callSignal.dispose();
     }
-  }
-
-  private finishEscalated(
-    result: DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>,
-    requestId: string,
-    started: number,
-  ): DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>> {
-    const final = { ...result, durationMs: this.clock.now() - started };
-    const record = [...final.attempts].reverse().find((a) => a.target === final.target && a.escalated);
-    emit(this.hooks, 'onSuccess', {
-      requestId,
-      target: info(final),
-      attempt: record?.attempt ?? 1,
-      targetIndex: -1,
-      durationMs: record?.durationMs ?? 0,
-      totalDurationMs: final.durationMs,
-    });
-    return final;
   }
 
   private nextEnabled(targets: ResolvedTarget[], from: number): ResolvedTarget | undefined {
@@ -813,6 +897,15 @@ interface TargetRun {
   maxConcurrentChunks: number;
 }
 
+/** Settings that `configure()` can change; `undefined` restores the default. */
+export type ConfigPatch = {
+  [K in keyof Omit<DecisionClientConfig, 'providers' | 'route' | 'routes' | 'defaultRoute' | 'hooks' | 'fetch' | 'clock' | 'random'>]?:
+    | DecisionClientConfig[K]
+    | undefined;
+};
+
+type Settled = { kind: 'hedge' } | { kind: 'settled'; index: number; outcome: TargetOutcome };
+
 type TargetOutcome =
   | {
       ok: true;
@@ -969,6 +1062,9 @@ function validateSettings(s: DecisionClientSettings): void {
   positive('maxConcurrentChunks', s.maxConcurrentChunks);
   if (!Number.isInteger(s.retry.maxRetries) || s.retry.maxRetries < 0) throw configError('retry.maxRetries must be a non-negative integer');
   if (!(s.circuitBreaker.failureThreshold >= 1)) throw configError('circuitBreaker.failureThreshold must be >= 1');
+  if (s.hedge !== undefined && !(typeof s.hedge.afterMs === 'number' && s.hedge.afterMs >= 0)) {
+    throw configError('hedge.afterMs must be a non-negative number');
+  }
   if (typeof s.escalate === 'object' && !(s.escalate.minConfidence >= 0 && s.escalate.minConfidence <= 1)) {
     throw configError('escalate.minConfidence must be within [0, 1]');
   }

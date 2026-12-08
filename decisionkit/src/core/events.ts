@@ -45,6 +45,14 @@ export interface EscalationEvent {
   to?: TargetInfo;
 }
 
+export interface HedgeEvent {
+  requestId: string;
+  /** Targets still running without an answer. */
+  from: TargetInfo[];
+  /** The target started in parallel. */
+  to: TargetInfo;
+}
+
 export interface SuccessEvent {
   requestId: string;
   target: TargetInfo;
@@ -71,6 +79,8 @@ export interface DecisionHooks {
   onFallback?(event: FallbackEvent): void;
   /** A target answered, but the escalation policy asked the next target for a second opinion. */
   onEscalate?(event: EscalationEvent): void;
+  /** A slow target got company: the next target was started in parallel. */
+  onHedge?(event: HedgeEvent): void;
   onSuccess?(event: SuccessEvent): void;
   onFailure?(event: FailureEvent): void;
 }
