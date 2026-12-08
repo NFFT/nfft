@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CircuitBreaker, DEFAULT_CIRCUIT_POLICY } from '../../src/core/circuit.js';
+import { CircuitBreaker, DEFAULT_CIRCUIT_POLICY, countsAgainstCircuit } from '../../src/core/circuit.js';
 import { DecisionError, codeForStatus } from '../../src/core/errors.js';
 import { parseDurationMs, redactUrl, retryAfterFromHeaders } from '../../src/core/http.js';
-import { DEFAULT_RETRY_POLICY, retryDelay } from '../../src/core/retry.js';
+import { DEFAULT_RETRY_POLICY, resolveRetryPolicy, retryDelay, type RetryPolicy } from '../../src/core/retry.js';
 
 const err = (code: DecisionError['code'], extra: Partial<ConstructorParameters<typeof DecisionError>[0]> = {}) =>
   new DecisionError({ code, message: code, ...extra });
@@ -40,6 +40,26 @@ describe('retryDelay', () => {
   it('respects an explicit retryable override on the error', () => {
     expect(retryDelay(policy, err('invalid_request', { retryable: true }), 0, () => 0)).toBe(250);
     expect(retryDelay(policy, err('server', { retryable: false }), 0, () => 0)).toBeUndefined();
+  });
+});
+
+describe('retry policy edge cases', () => {
+  const policy = { ...DEFAULT_RETRY_POLICY, jitter: 'none' as const };
+
+  it('waits for a Retry-After exactly at maxRetryAfterMs, and treats a negative one as 0', () => {
+    expect(retryDelay(policy, err('rate_limited', { retryAfterMs: policy.maxRetryAfterMs }), 0, () => 0)).toBe(policy.maxRetryAfterMs);
+    expect(retryDelay(policy, err('rate_limited', { retryAfterMs: -5 }), 0, () => 0)).toBe(0);
+  });
+
+  it('merges policy layers in order; undefined fields do not erase earlier values', () => {
+    expect(resolveRetryPolicy({ maxRetries: 5, initialDelayMs: 10 }, undefined, { maxRetries: undefined, jitter: 'none' } as Partial<Record<keyof RetryPolicy, unknown>> as Partial<RetryPolicy>)).toEqual({
+      ...DEFAULT_RETRY_POLICY,
+      maxRetries: 5,
+      initialDelayMs: 10,
+      jitter: 'none',
+    });
+    expect(resolveRetryPolicy({ maxRetries: 5 }, { maxRetries: 0 }).maxRetries).toBe(0);
+    expect(resolveRetryPolicy()).toEqual(DEFAULT_RETRY_POLICY);
   });
 });
 
@@ -119,6 +139,117 @@ describe('CircuitBreaker', () => {
     const cb = new CircuitBreaker({ ...DEFAULT_CIRCUIT_POLICY, enabled: false, failureThreshold: 1 }, () => 0);
     cb.recordFailure(err('server'));
     expect(cb.tryAcquire()).toBeDefined();
+  });
+});
+
+describe('CircuitBreaker: permits, reconfiguration and recovery', () => {
+  function setup(policy: Partial<typeof DEFAULT_CIRCUIT_POLICY> = {}) {
+    let now = 0;
+    const cb = new CircuitBreaker({ ...DEFAULT_CIRCUIT_POLICY, ...policy }, () => now);
+    return { cb, tick: (ms: number) => (now += ms) };
+  }
+
+  it('hands out plain (non-probe) permits while closed or disabled', () => {
+    expect(setup().cb.tryAcquire()).toEqual({ probe: false });
+    expect(setup({ enabled: false }).cb.tryAcquire()).toEqual({ probe: false });
+  });
+
+  it('measures the cooldown from when the circuit opened', () => {
+    const { cb, tick } = setup({ failureThreshold: 1, cooldownMs: 1000 });
+    tick(5000);
+    cb.recordFailure(err('server'));
+    expect(cb.snapshot()).toMatchObject({ state: 'open', retryAt: 6000 });
+    tick(999);
+    expect(cb.tryAcquire()).toBeUndefined();
+    tick(1);
+    expect(cb.tryAcquire()).toEqual({ probe: true });
+  });
+
+  it('a disabled breaker records nothing', () => {
+    const { cb } = setup({ enabled: false, failureThreshold: 1 });
+    cb.recordFailure(err('server'));
+    cb.recordFailure(err('authentication'));
+    expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
+  });
+
+  it('disabling via updatePolicy closes an open circuit; it stays closed when re-enabled', () => {
+    const { cb } = setup({ failureThreshold: 1 });
+    cb.recordFailure(err('server'));
+    expect(cb.snapshot().state).toBe('open');
+    cb.updatePolicy({ ...DEFAULT_CIRCUIT_POLICY, enabled: false });
+    expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
+    cb.updatePolicy({ ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 });
+    expect(cb.tryAcquire()).toEqual({ probe: false });
+  });
+
+  it('updatePolicy applies a new threshold but keeps an enabled circuit open', () => {
+    const { cb } = setup({ failureThreshold: 5 });
+    cb.recordFailure(err('server'));
+    cb.updatePolicy({ ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 2 });
+    cb.recordFailure(err('server'));
+    expect(cb.snapshot()).toMatchObject({ state: 'open', consecutiveFailures: 2 });
+    cb.updatePolicy({ ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 10 });
+    expect(cb.snapshot().state).toBe('open');
+    expect(cb.tryAcquire()).toBeUndefined();
+  });
+
+  it('a failed probe re-opens the circuit even when the threshold is no longer reached', () => {
+    const { cb, tick } = setup({ failureThreshold: 1, cooldownMs: 100 });
+    cb.recordFailure(err('server'));
+    cb.updatePolicy({ ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 10, cooldownMs: 100 });
+    tick(100);
+    expect(cb.tryAcquire()?.probe).toBe(true);
+    cb.recordFailure(err('timeout'));
+    expect(cb.snapshot()).toMatchObject({ state: 'open', consecutiveFailures: 2, retryAt: 200 });
+    expect(cb.tryAcquire()).toBeUndefined();
+  });
+
+  it('a probe answered with a caller-mistake error proves the target healthy and closes the circuit', () => {
+    const { cb, tick } = setup({ failureThreshold: 1, cooldownMs: 100 });
+    cb.recordFailure(err('server'));
+    tick(100);
+    expect(cb.tryAcquire()?.probe).toBe(true);
+    cb.recordFailure(err('invalid_request'));
+    expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
+    expect(cb.tryAcquire()).toEqual({ probe: false });
+    expect(cb.tryAcquire()).toEqual({ probe: false });
+  });
+
+  it('while closed, a caller-mistake error neither counts nor resets the failure streak', () => {
+    const { cb } = setup({ failureThreshold: 2 });
+    cb.recordFailure(err('server'));
+    cb.recordFailure(err('invalid_request'));
+    expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 1 });
+    cb.recordFailure(err('server'));
+    expect(cb.snapshot().state).toBe('open');
+  });
+
+  it('reset closes the circuit and clears the streak', () => {
+    const { cb } = setup({ failureThreshold: 1 });
+    cb.recordFailure(err('server'));
+    cb.reset();
+    expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
+    expect(cb.tryAcquire()).toEqual({ probe: false });
+  });
+});
+
+describe('countsAgainstCircuit', () => {
+  it.each(['rate_limited', 'overloaded', 'server', 'timeout', 'network', 'authentication', 'permission', 'quota_exceeded', 'not_found', 'invalid_response'] as const)(
+    '%s marks the target unhealthy',
+    (code) => {
+      expect(countsAgainstCircuit(err(code))).toBe(true);
+    },
+  );
+
+  it.each(['invalid_request', 'content_blocked', 'unsupported', 'aborted', 'configuration', 'circuit_open'] as const)(
+    '%s does not count against the target',
+    (code) => {
+      expect(countsAgainstCircuit(err(code))).toBe(false);
+    },
+  );
+
+  it('follows an explicit retryable override', () => {
+    expect(countsAgainstCircuit(err('invalid_request', { retryable: true }))).toBe(true);
   });
 });
 
