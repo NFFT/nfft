@@ -229,10 +229,8 @@ route: ['gemini', { provider: 'jev', model: 'jev-1.14.0', attemptTimeoutMs: 3000
 route: process.env.DECISION_ROUTE ?? 'gemini, jev/jev-1.14.0, local/nimble'
 ```
 
-In the array form, provider names are checked at compile time against
-`providers` (`'gemni'` → *Did you mean "gemini"?*); the string form is checked
-when the client is created. A target without a model uses its provider's
-default model; a target with neither is rejected when the route is set. With a single provider that has a
+A target without a model uses its provider's default model; a target with
+neither is rejected when the route is set. With a single provider that has a
 default model, `route` may be omitted.
 
 For each target, in order:

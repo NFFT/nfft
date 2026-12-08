@@ -6,15 +6,10 @@ import type { RetryPolicy } from './core/retry.js';
  * default model) or `"<provider>/<model>"`; the model may itself contain
  * slashes (`"openrouter/typesafe/jev-1.14"`).
  */
-/**
- * A route target: `"provider"`, `"provider/model"` or an object. `P` narrows
- * the provider names (the client config infers it from `providers`, so a
- * misspelled provider in a route array is a compile error).
- */
-export type TargetSpec<P extends string = string> = P | `${P}/${string}` | TargetConfig<P>;
+export type TargetSpec = string | TargetConfig;
 
-export interface TargetConfig<P extends string = string> {
-  provider: P;
+export interface TargetConfig {
+  provider: string;
   model?: string;
   /** Per-target retry overrides (merged over the client's policy). */
   retry?: Partial<RetryPolicy>;
@@ -22,12 +17,8 @@ export interface TargetConfig<P extends string = string> {
   attemptTimeoutMs?: number;
 }
 
-/**
- * An ordered list of targets: the first is the primary, the rest are
- * fallbacks. The string form (`"gemini, jev/jev-1.14.0"`, handy for env vars)
- * is checked at runtime only.
- */
-export type RouteSpec<P extends string = string> = readonly TargetSpec<P>[] | string;
+/** An ordered list of targets: the first is the primary, the rest are fallbacks. */
+export type RouteSpec = readonly TargetSpec[] | string;
 
 export interface ResolvedTarget {
   provider: string;
