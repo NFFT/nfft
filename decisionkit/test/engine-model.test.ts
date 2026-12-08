@@ -4,7 +4,8 @@
  * deadlines) run on virtual time and are checked against:
  *
  * - a small reference model of the sequential algorithm, which must agree
- *   exactly on the answering target, escalation, duration and attempt count;
+ *   exactly on the answering target, escalation, duration and provider calls
+ *   (also when the questions are split into chunks that run in parallel);
  * - invariants that hold with hedging too: the call always settles, success
  *   matches the sequential outcome, nothing is left running or scheduled,
  *   every provider call has one attempt record, exactly one terminal hook fires.
@@ -27,8 +28,10 @@ type Step =
 
 interface Scenario {
   seed: number;
-  /** Per target, the outcome of its 1st, 2nd, ... call (the last one repeats). */
-  targets: Step[][];
+  /** Per target, per chunk, the outcome of its 1st, 2nd, ... call (the last one repeats). */
+  targets: Step[][][];
+  /** 1, or 2 questions sent as two single-question requests. */
+  chunks: 1 | 2;
   maxRetries: 0 | 1;
   escalate: boolean;
   /** Fall back only on transient errors, so a non-retryable failure ends the call. */
@@ -61,9 +64,11 @@ function generate(seed: number, hedging: boolean): Scenario {
     return { kind: 'hang' };
   };
   const n = 1 + Math.floor(rnd() * 4);
+  const chunks = rnd() < 0.3 ? 2 : 1;
   return {
     seed,
-    targets: Array.from({ length: n }, () => [step(), step()]),
+    chunks,
+    targets: Array.from({ length: n }, () => Array.from({ length: chunks }, () => [step(), step()])),
     maxRetries: rnd() < 0.5 ? 0 : 1,
     escalate: rnd() < 0.5,
     transientOnly: rnd() < 0.3,
@@ -82,6 +87,10 @@ interface Expected {
   escalated?: boolean;
   errorCode?: string;
   durationMs: number;
+  /** Lowest confidence over the questions of the returned answer. */
+  confidence?: number;
+  /** Simultaneous events make the exact outcome order-dependent: check invariants only. */
+  ambiguous?: boolean;
   /** Provider calls per target (unknown after a caller abort). */
   calls?: number[];
 }
@@ -93,51 +102,93 @@ function reference(s: Scenario): Expected {
   return expected;
 }
 
+type ChunkRun =
+  | { kind: 'ok'; end: number; p: number; starts: number[] }
+  | { kind: 'fail'; end: number; terminal: boolean; starts: number[] }
+  | { kind: 'deadline'; starts: number[] };
+
+/** One chunk's attempts with retries, starting at t. */
+function chunkRun(s: Scenario, steps: Step[], t: number, deadline: number): ChunkRun {
+  const starts: number[] = [];
+  for (let k = 0; k <= s.maxRetries; k++) {
+    const step = steps[Math.min(k, steps.length - 1)]!;
+    starts.push(t);
+    const end = t + (step.kind === 'hang' ? ATTEMPT_TIMEOUT : step.delay);
+    if (end >= deadline) return { kind: 'deadline', starts };
+    t = end;
+    if (step.kind === 'ok') return { kind: 'ok', end: t, p: step.p, starts };
+    const retryable = step.kind === 'hang' || step.retryable;
+    if (!retryable && s.transientOnly) return { kind: 'fail', end: t, terminal: true, starts };
+    // A retry whose backoff would end at or past the deadline is skipped.
+    if (!retryable || k === s.maxRetries || t + BACKOFF >= deadline) return { kind: 'fail', end: t, terminal: false, starts };
+    t += BACKOFF;
+  }
+  throw new Error('unreachable');
+}
+
+type TargetRun =
+  | { kind: 'ok'; end: number; confidence: number; calls: number; ambiguous: boolean }
+  | { kind: 'fail'; end: number; terminal: boolean; calls: number; ambiguous: boolean }
+  | { kind: 'deadline'; calls: number; ambiguous: boolean };
+
+/** A target runs its chunks in parallel; the first chunk to fail cancels the others. */
+function targetRun(s: Scenario, chunks: Step[][], t: number, deadline: number): TargetRun {
+  const runs = chunks.map((steps) => chunkRun(s, steps, t, deadline));
+  const failures = runs.filter((r): r is Extract<ChunkRun, { kind: 'fail' }> => r.kind === 'fail');
+  if (failures.length > 0) {
+    const first = Math.min(...failures.map((r) => r.end));
+    const firsts = failures.filter((r) => r.end === first);
+    let calls = 0;
+    let ambiguous = new Set(firsts.map((r) => r.terminal)).size > 1;
+    for (const r of runs) {
+      // First calls start with the target; a retry starting at the very
+      // moment of the failure may or may not be made.
+      calls += r.starts.filter((st, k) => k === 0 || st < first).length;
+      if (r.starts.some((st, k) => k > 0 && st === first)) ambiguous = true;
+    }
+    return { kind: 'fail', end: first, terminal: firsts[0]!.terminal, calls, ambiguous };
+  }
+  const calls = runs.reduce((n, r) => n + r.starts.length, 0);
+  if (runs.some((r) => r.kind === 'deadline')) return { kind: 'deadline', calls, ambiguous: false };
+  const oks = runs as Array<Extract<ChunkRun, { kind: 'ok' }>>;
+  return {
+    kind: 'ok',
+    end: Math.max(...oks.map((r) => r.end)),
+    confidence: Math.min(...oks.map((r) => confidenceOf(r.p))),
+    calls,
+    ambiguous: false,
+  };
+}
+
 /** The sequential algorithm, written as plainly as possible. */
 function sequential(s: Scenario): Expected {
   const deadline = s.timeoutMs ?? Infinity;
   let t = 0;
-  let escalated: { index: number } | undefined;
+  let ambiguous = false;
+  let escalated: { index: number; confidence: number } | undefined;
   const calls = s.targets.map(() => 0);
-  const outOfTime = (): Expected =>
-    escalated
-      ? { ok: true, index: escalated.index, escalated: true, durationMs: deadline, calls }
-      : { ok: false, errorCode: 'timeout', durationMs: deadline, calls };
+  const kept = (durationMs: number): Expected | undefined =>
+    escalated && { ok: true, index: escalated.index, escalated: true, confidence: escalated.confidence, durationMs, calls, ambiguous };
 
   for (let i = 0; i < s.targets.length; i++) {
-    const steps = s.targets[i]!;
-    let answered: number | undefined;
-    for (let k = 0; k <= s.maxRetries; k++) {
-      const step = steps[Math.min(k, steps.length - 1)]!;
-      calls[i]!++;
-      const end = t + (step.kind === 'hang' ? ATTEMPT_TIMEOUT : step.delay);
-      if (end >= deadline) return outOfTime();
-      t = end;
-      if (step.kind === 'ok') {
-        answered = step.p;
-        break;
-      }
-      const retryable = step.kind === 'hang' || step.retryable;
-      if (!retryable && s.transientOnly) {
-        // Must not fall back: an earlier uncertain answer is still returned.
-        return escalated
-          ? { ok: true, index: escalated.index, escalated: true, durationMs: t, calls }
-          : { ok: false, errorCode: 'invalid_response', durationMs: t, calls };
-      }
-      // A retry whose backoff would end at or past the deadline is skipped.
-      if (!retryable || k === s.maxRetries || t + BACKOFF >= deadline) break;
-      t += BACKOFF;
-    }
-    if (answered === undefined) continue;
-    const hasNext = i < s.targets.length - 1;
-    if (s.escalate && hasNext && confidenceOf(answered) < MIN_CONFIDENCE) {
-      escalated = { index: i };
+    const run = targetRun(s, s.targets[i]!, t, deadline);
+    calls[i] = run.calls;
+    ambiguous ||= run.ambiguous;
+    if (run.kind === 'deadline') return kept(deadline) ?? { ok: false, errorCode: 'timeout', durationMs: deadline, calls, ambiguous };
+    t = run.end;
+    if (run.kind === 'fail') {
+      // Must not fall back: an earlier uncertain answer is still returned.
+      if (run.terminal) return kept(t) ?? { ok: false, errorCode: 'invalid_response', durationMs: t, calls, ambiguous };
       continue;
     }
-    return { ok: true, index: i, escalated: escalated !== undefined, durationMs: t, calls };
+    const hasNext = i < s.targets.length - 1;
+    if (s.escalate && hasNext && run.confidence < MIN_CONFIDENCE) {
+      escalated = { index: i, confidence: run.confidence };
+      continue;
+    }
+    return { ok: true, index: i, escalated: escalated !== undefined, confidence: run.confidence, durationMs: t, calls, ambiguous };
   }
-  if (escalated) return { ok: true, index: escalated.index, escalated: true, durationMs: t, calls };
-  return { ok: false, errorCode: 'all_targets_failed', durationMs: t, calls };
+  return kept(t) ?? { ok: false, errorCode: 'all_targets_failed', durationMs: t, calls, ambiguous };
 }
 
 interface Observed {
@@ -154,13 +205,20 @@ interface Observed {
 async function run(s: Scenario): Promise<Observed> {
   const clock = new ManualClock(false);
   const calls: Observed['calls'] = s.targets.map(() => []);
+  const questions = Object.fromEntries(Array.from({ length: s.chunks }, (_, c) => [`q${c}`, q.boolean(`Question ${c}?`)]));
   const providers = Object.fromEntries(
-    s.targets.map((steps, i) => [
+    s.targets.map((chunks, i) => {
+      const callsPerChunk = chunks.map(() => 0);
+      return [
       `t${i}`,
       createMockProvider({
         name: `t${i}`,
-        respond: (_request, ctx) => {
-          const step = steps[Math.min(calls[i]!.length, steps.length - 1)]!;
+        limits: { maxQuestions: 1 },
+        respond: (request, ctx) => {
+          const id = request.questions[0]![0];
+          const chunk = Number(id.slice(1));
+          const steps = chunks[chunk]!;
+          const step = steps[Math.min(callsPerChunk[chunk]!++, steps.length - 1)]!;
           const record = { finished: false, aborted: false };
           calls[i]!.push(record);
           return new Promise((resolve, reject) => {
@@ -175,13 +233,14 @@ async function run(s: Scenario): Promise<Observed> {
             cancel = clock.setTimer(() => {
               ctx.signal.removeEventListener('abort', onAbort);
               record.finished = true;
-              if (step.kind === 'ok') resolve({ spam: answer.boolean(step.p) });
+              if (step.kind === 'ok') resolve({ [id]: answer.boolean(step.p) });
               else reject(new DecisionError({ code: step.retryable ? 'server' : 'invalid_response', message: 'scripted', retryable: step.retryable }));
             }, step.delay);
           });
         },
       }),
-    ]),
+      ];
+    }),
   );
   let terminalHooks = 0;
   let hedges = 0;
@@ -216,7 +275,7 @@ async function run(s: Scenario): Promise<Observed> {
   const caller = new AbortController();
   const cancelAbort = s.abortAt !== undefined ? clock.setTimer(() => caller.abort(), s.abortAt) : () => {};
   client
-    .decide({ input: 'x', questions: { spam: q.boolean('Spam?') } }, { signal: caller.signal })
+    .decide({ input: 'x', questions }, { signal: caller.signal })
     .finally(cancelAbort)
     .then((result) => (observed.result = result as unknown as DecisionResult), (error: unknown) => (observed.error = error as DecisionError))
     .finally(() => (done = true));
@@ -251,10 +310,12 @@ function checkInvariants(s: Scenario, o: Observed, expected: Expected): void {
   }
   if (!s.hedge) {
     expect(o.hedges).toBe(0);
+    if (expected.ambiguous) return;
     if (expected.ok) {
       expect(o.error, 'sequential call succeeds').toBeUndefined();
       expect(o.result!.targetIndex, 'answering target').toBe(expected.index);
       expect(o.result!.escalated, 'escalated').toBe(expected.escalated);
+      expect(lowestConfidence(o.result!), 'answer').toBeCloseTo(expected.confidence!, 10);
     } else {
       expect(o.error?.code, 'error code').toBe(expected.errorCode);
     }
@@ -275,18 +336,14 @@ function checkInvariants(s: Scenario, o: Observed, expected: Expected): void {
     if (expected.ok && (s.maxRetries === 0 || s.timeoutMs === undefined)) {
       expect(o.settledAt, 'hedging is never slower than the sequential call').toBeLessThanOrEqual(expected.durationMs);
     }
-    if (expected.ok && s.escalate) {
-      if (referenceAnswerConfident(s, expected)) {
-        expect((o.result!.answers['spam'] as { confidence: number }).confidence, 'a confident sequential answer stays confident').toBeGreaterThanOrEqual(MIN_CONFIDENCE);
-      }
+    if (expected.ok && s.escalate && expected.confidence! >= MIN_CONFIDENCE) {
+      expect(lowestConfidence(o.result!), 'a confident sequential answer stays confident').toBeGreaterThanOrEqual(MIN_CONFIDENCE);
     }
   }
 }
 
-function referenceAnswerConfident(s: Scenario, expected: Expected): boolean {
-  const steps = s.targets[expected.index!]!;
-  const ok = steps.slice(0, s.maxRetries + 1).find((st) => st.kind === 'ok') as { p: number } | undefined;
-  return ok !== undefined && confidenceOf(ok.p) >= MIN_CONFIDENCE;
+function lowestConfidence(result: DecisionResult): number {
+  return Math.min(...Object.values(result.answers as Record<string, { confidence: number }>).map((a) => a.confidence));
 }
 
 async function check(seed: number, hedging: boolean): Promise<void> {
@@ -335,6 +392,12 @@ describe('routing engine against a reference model', () => {
     expect(outcomes.filter((e) => e.errorCode === 'invalid_response').length).toBeGreaterThan(10);
     expect(outcomes.filter((e) => e.errorCode === 'aborted').length).toBeGreaterThan(10);
     expect(outcomes.filter((e) => e.ok && e.index! > 0).length).toBeGreaterThan(30);
-    expect(scenarios.filter((s) => s.targets.some((t) => t.some((st) => st.kind === 'hang'))).length).toBeGreaterThan(50);
+    expect(scenarios.filter((s) => s.targets.some((t) => t.flat().some((st) => st.kind === 'hang'))).length).toBeGreaterThan(50);
+    const chunked = SEEDS.map((seed) => generate(seed, false)).filter((s) => s.chunks === 2);
+    expect(chunked.length).toBeGreaterThan(200);
+    const chunkedOutcomes = chunked.map(reference);
+    expect(chunkedOutcomes.filter((e) => e.ok).length).toBeGreaterThan(50);
+    expect(chunkedOutcomes.filter((e) => !e.ok).length).toBeGreaterThan(50);
+    expect(outcomes.filter((e) => e.ambiguous).length, 'few scenarios are only checked for invariants').toBeLessThan(SEEDS.length / 10);
   });
 });
