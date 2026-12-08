@@ -32,11 +32,11 @@ export interface HttpContext {
  * untouched so the router can tell caller aborts from timeouts.
  */
 export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<HttpResponse> {
-  const headers: Record<string, string> = { accept: 'application/json', ...req.headers };
+  const headers: Record<string, string> = { accept: 'application/json', ...lowercaseHeaders(req.headers) };
   const init: RequestInit = { method: req.method, headers, signal: ctx.signal };
   if (req.body !== undefined) {
     headers['content-type'] ??= 'application/json';
-    init.body = JSON.stringify(req.body);
+    init.body = serializeJson(req.body, ctx);
   }
   let response: Response;
   try {
@@ -66,6 +66,36 @@ export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<Http
     });
   }
   return { status: response.status, headers: response.headers, body: parseBody(text) };
+}
+
+/**
+ * `JSON.stringify` that reports unserialisable input (BigInt, circular
+ * references, a throwing `toJSON`) as a non-retryable `invalid_request`:
+ * the caller's data is at fault, so retrying or falling back cannot help.
+ */
+export function serializeJson(value: unknown, ctx: { provider: string; model: string }): string {
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(value);
+  } catch (error) {
+    throw new DecisionError({
+      code: 'invalid_request',
+      message: `${ctx.provider}: input cannot be serialised as JSON: ${error instanceof Error ? error.message : String(error)}`,
+      retryable: false,
+      provider: ctx.provider,
+      model: ctx.model,
+      cause: error,
+    });
+  }
+  // `undefined`, functions and symbols have no JSON form; send `null` like JSON.stringify does inside arrays.
+  return text ?? 'null';
+}
+
+/** Copies headers with lower-cased names (a later spelling of the same name wins). */
+export function lowercaseHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers ?? {})) out[name.toLowerCase()] = value;
+  return out;
 }
 
 function parseBody(text: string): unknown {

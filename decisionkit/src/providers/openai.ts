@@ -7,17 +7,18 @@
  * the spec defines are ever sent, and optional ones only when configured.
  */
 import { DecisionError } from '../core/errors.js';
-import { firstHeader, joinUrl, sendJson } from '../core/http.js';
+import { firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { InputPart, LevelSpec, Usage } from '../types.js';
 import {
+  buildHeaders,
   errorFromResponse,
   finiteNumber,
   invalidResponse,
   isRecord,
+  isTransientBody,
   mediaUrl,
   mergeLimits,
-  missingKeyError,
-  resolveKey,
+  probabilityMap,
   tokenCount,
 } from './shared.js';
 import type {
@@ -39,16 +40,33 @@ export interface OpenAIProviderOptions extends BaseProviderOptions {
   /** Endpoint path joined to `baseUrl`. Default `/decisions`. */
   path?: string;
   /**
-   * Whether a key is mandatory (default true). Set false for keyless local
-   * OpenAI-compatible servers: no `Authorization` header is sent unless
-   * `apiKey` is given, and `OPENAI_API_KEY` is *not* read, so a real OpenAI
-   * key never leaks to a third-party endpoint.
+   * Whether a key is mandatory (default true, or false with `compat: 'vllm'`).
+   * Set false for keyless local OpenAI-compatible servers: no `Authorization`
+   * header is sent unless `apiKey` is given, and `OPENAI_API_KEY` is *not*
+   * read, so a real OpenAI key never leaks to a third-party endpoint.
    */
   requireApiKey?: boolean;
-  /** Opaque end-user id (`safety_identifier`, ≤128 chars). */
+  /** Opaque end-user id (`safety_identifier`, ≤128 chars). Not sent with `compat: 'vllm'`. */
   safetyIdentifier?: string;
-  /** Prompt-cache partition key (`prompt_cache_key`, ≤64 chars). */
+  /** Prompt-cache partition key (`prompt_cache_key`, ≤64 chars). Not sent with `compat: 'vllm'`. */
   promptCacheKey?: string;
+  /**
+   * Which implementation of `/v1/decisions` is on the other end.
+   *
+   * - `'openai'` (default): OpenAI's hosted API.
+   * - `'vllm'`: the text-only OpenAI-shaped `/v1/decisions` of vLLM and
+   *   LM Studio (their request models forbid unknown fields). JSON parts are
+   *   sent as `input_text` (their `JSON.stringify` form) because `input_json`
+   *   is not accepted; limits default to `modalities: ['text', 'json']` (no
+   *   images) and `maxQuestions: 64`; OpenAI-only optional fields
+   *   (`safety_identifier`, `prompt_cache_key`) are never sent; and
+   *   `requireApiKey` defaults to false, so `OPENAI_API_KEY` is not read.
+   *   Explicit `limits` still override these defaults.
+   *
+   * For the Jev-shaped `/v1/systemone` endpoint of the same servers use the
+   * System One provider instead.
+   */
+  compat?: 'openai' | 'vllm';
 }
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
@@ -66,11 +84,21 @@ const DEFAULT_LIMITS: ProviderLimits = {
   mediaUrls: true,
 };
 
+/** vLLM / LM Studio `/v1/decisions`: text-only MVP, 1–64 questions. */
+const VLLM_LIMITS: ProviderLimits = {
+  ...DEFAULT_LIMITS,
+  maxQuestions: 64,
+  modalities: ['text', 'json'],
+  mediaUrls: false,
+};
+
 /** Creates a provider speaking the OpenAI Decisions wire protocol. */
 export function createOpenAIProvider(name: string, options: OpenAIProviderOptions = {}): DecisionProvider {
-  const limits = mergeLimits(DEFAULT_LIMITS, options.limits);
+  const compat = options.compat ?? 'openai';
+  const limits = mergeLimits(compat === 'vllm' ? VLLM_LIMITS : DEFAULT_LIMITS, options.limits);
   const url = joinUrl(options.baseUrl ?? DEFAULT_BASE_URL, options.path ?? DEFAULT_PATH);
-  const requireApiKey = options.requireApiKey ?? true;
+  const requireApiKey = options.requireApiKey ?? compat === 'openai';
+  const encoding: Encoding = { compat, images: limits.modalities.includes('image') };
 
   return {
     name,
@@ -80,24 +108,27 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
 
     async decide(request: PreparedRequest, ctx: ProviderCallContext): Promise<ProviderResponse> {
       const model = ctx.model;
-      const apiKey = await resolveKey(options.apiKey, requireApiKey ? ENV_KEYS : []);
-      if (apiKey === undefined && requireApiKey) throw missingKeyError(name, model, ENV_KEYS);
+      const base: Record<string, string> = {};
+      if (options.organization !== undefined) base['openai-organization'] = options.organization;
+      if (options.project !== undefined) base['openai-project'] = options.project;
+      const headers = await buildHeaders({ provider: name, model }, base, options.headers, {
+        header: 'authorization',
+        format: (key) => `Bearer ${key}`,
+        source: options.apiKey,
+        envNames: requireApiKey ? ENV_KEYS : [],
+        required: requireApiKey,
+      });
 
       const warnings: string[] = [];
       const body: Record<string, unknown> = {
         model,
-        input: encodeInput(request.input, warnings, name, model),
+        input: encodeInput(request.input, warnings, { provider: name, model, ...encoding }),
         questions: request.questions.map(([id, q]) => encodeQuestion(id, q)),
       };
-      if (options.safetyIdentifier !== undefined) body['safety_identifier'] = options.safetyIdentifier;
-      if (options.promptCacheKey !== undefined) body['prompt_cache_key'] = options.promptCacheKey;
-
-      const headers: Record<string, string> = {};
-      if (apiKey !== undefined) headers['authorization'] = `Bearer ${apiKey}`;
-      if (options.organization !== undefined) headers['openai-organization'] = options.organization;
-      if (options.project !== undefined) headers['openai-project'] = options.project;
-      // Caller headers win (lower-cased so they replace ours instead of being comma-joined).
-      for (const [key, value] of Object.entries(options.headers ?? {})) headers[key.toLowerCase()] = value;
+      if (compat === 'openai') {
+        if (options.safetyIdentifier !== undefined) body['safety_identifier'] = options.safetyIdentifier;
+        if (options.promptCacheKey !== undefined) body['prompt_cache_key'] = options.promptCacheKey;
+      }
 
       const res = await sendJson(
         { fetch: ctx.fetch, signal: ctx.signal, provider: name, model },
@@ -108,8 +139,14 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
         throw applyShouldRetry(errorFromResponse(res, { provider: name, model }), res.headers.get('x-should-retry'));
       }
 
-      const fail = (message: string) => invalidResponse(name, model, message, res.body, requestId);
-      if (!isRecord(res.body)) throw fail('response body is not a JSON object');
+      const fail = (message: string) => invalidResponse(name, model, message, { body: res.body, requestId });
+      if (!isRecord(res.body)) {
+        throw invalidResponse(name, model, 'response body is not a JSON object', {
+          body: res.body,
+          requestId,
+          retryable: isTransientBody(res.body),
+        });
+      }
       const answers = res.body['answers'];
       if (!Array.isArray(answers)) throw fail('response has no `answers` array');
 
@@ -138,25 +175,47 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
 // Request encoding
 // ---------------------------------------------------------------------------
 
-/** A single text part becomes the plain-string shorthand; anything else one user message. */
-function encodeInput(input: readonly InputPart[], warnings: string[], provider: string, model: string): unknown {
-  const [only] = input;
-  if (input.length === 1 && only?.type === 'text') return only.text;
-  return [{ type: 'message', role: 'user', content: input.map((part) => encodePart(part, warnings, provider, model)) }];
+interface Encoding {
+  compat: 'openai' | 'vllm';
+  /** Whether image parts may be sent (the effective limits allow them). */
+  images: boolean;
 }
 
-function encodePart(part: InputPart, warnings: string[], provider: string, model: string): Record<string, unknown> {
+interface EncodeCtx extends Encoding {
+  provider: string;
+  model: string;
+}
+
+/** A single text part becomes the plain-string shorthand; anything else one user message. */
+function encodeInput(input: readonly InputPart[], warnings: string[], ctx: EncodeCtx): unknown {
+  const [only] = input;
+  if (input.length === 1 && only?.type === 'text') return only.text;
+  return [{ type: 'message', role: 'user', content: input.map((part) => encodePart(part, warnings, ctx)) }];
+}
+
+function encodePart(part: InputPart, warnings: string[], ctx: EncodeCtx): Record<string, unknown> {
+  const { provider, model } = ctx;
   switch (part.type) {
     case 'text':
       return { type: 'input_text', text: part.text };
     case 'json':
+      // vLLM / LM Studio accept only input_text content parts.
+      if (ctx.compat === 'vllm') return { type: 'input_text', text: serializeJson(part.data, ctx) };
       if (isJsonObject(part.data) || (Array.isArray(part.data) && part.data.every(isJsonObject))) {
         return { type: 'input_json', data: part.data };
       }
       warnings.push('input_json only accepts an object or an array of objects; sent JSON input as text.');
-      return { type: 'input_text', text: JSON.stringify(part.data) ?? 'null' };
+      return { type: 'input_text', text: serializeJson(part.data, ctx) };
     case 'image': {
-      const url = mediaUrl(part);
+      if (!ctx.images) {
+        throw new DecisionError({
+          code: 'unsupported',
+          message: `${provider}: image input is not supported by this server (compat '${ctx.compat}').`,
+          provider,
+          model,
+        });
+      }
+      const url = mediaUrl(part, ctx);
       if (url === undefined || !/^(data:|https?:\/\/)/i.test(url)) {
         throw new DecisionError({
           code: 'unsupported',
@@ -292,20 +351,28 @@ function withConfidence<T extends ProviderAnswer>(answer: T, raw: Record<string,
  * probability and is rejected rather than fabricating 0/1 from `choice`.
  */
 function decodeBooleanChoice(raw: Record<string, unknown>, fail: (msg: string) => DecisionError): ProviderAnswer {
-  const entries = probabilityEntries(raw, fail);
-  const pTrue = entries.find((e) => e['value'] === true)?.probability;
-  const pFalse = entries.find((e) => e['value'] === false)?.probability;
+  let pTrue: number | undefined;
+  let pFalse: number | undefined;
+  for (const entry of probabilityEntries(raw, fail)) {
+    const value = entry['value'];
+    // We send the choices as typed booleans; anything else is foreign.
+    if (typeof value !== 'boolean') throw fail(`unexpected boolean choice value ${JSON.stringify(value)}`);
+    if ((value ? pTrue : pFalse) !== undefined) throw fail(`duplicate probability for ${String(value)}`);
+    if (value) pTrue = entry.probability;
+    else pFalse = entry.probability;
+  }
   const probability = pTrue ?? (pFalse === undefined ? undefined : 1 - pFalse);
   if (probability === undefined) throw fail('boolean choice answer has no probability for true or false');
   return withConfidence({ type: 'boolean', probability }, raw);
 }
 
 function decodeChoice(raw: Record<string, unknown>, fail: (msg: string) => DecisionError): ProviderAnswer {
-  const probabilities: Record<string, number> = {};
+  const probabilities = probabilityMap();
   for (const entry of probabilityEntries(raw, fail)) {
     const value = entry['value'];
     // Values are typed on the wire; we only send strings, so a boolean here is foreign.
     if (typeof value !== 'string') throw fail(`unexpected choice value ${JSON.stringify(value)}`);
+    if (Object.hasOwn(probabilities, value)) throw fail(`duplicate probability for choice ${JSON.stringify(value)}`);
     probabilities[value] = entry.probability;
   }
   const answer: ProviderAnswer = { type: 'choice', probabilities };
@@ -358,7 +425,7 @@ function decodeUsage(raw: unknown): Usage | undefined {
   if (input !== undefined) usage.inputTokens = input;
   if (output !== undefined) usage.outputTokens = output;
   if (total !== undefined) usage.totalTokens = total;
-  return usage;
+  return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
 // ---------------------------------------------------------------------------

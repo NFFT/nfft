@@ -9,19 +9,21 @@
  * though the official SDKs default to it.
  */
 import { DecisionError } from '../core/errors.js';
-import { firstHeader, joinUrl, sendJson } from '../core/http.js';
+import { firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { HttpResponse } from '../core/http.js';
 import type { InputPart, Usage } from '../types.js';
 import {
+  buildHeaders,
   errorFromResponse,
   finiteNumber,
-  inlineMedia,
+  inlineMediaWithMime,
+  invalidRequest,
   invalidResponse,
   isRecord,
+  isTransientBody,
   labelWithDescription,
   mergeLimits,
-  missingKeyError,
-  resolveKey,
+  probabilityMap,
   tokenCount,
   wireIds,
 } from './shared.js';
@@ -38,7 +40,11 @@ import type {
 } from './types.js';
 
 export interface GeminiProviderOptions extends BaseProviderOptions {
-  /** API version path segment for the Developer API. Default `'v1beta'` (`'v1'` has no decisions route). */
+  /**
+   * API version path segment for the Developer API. Default `'v1beta'` (`'v1'`
+   * has no decisions route). Not appended when `baseUrl` already ends in a
+   * version segment such as `/v1beta`.
+   */
   apiVersion?: string;
   /**
    * **Experimental, unconfirmed.** Call Vertex AI instead of the Gemini
@@ -48,7 +54,11 @@ export interface GeminiProviderOptions extends BaseProviderOptions {
    */
   vertex?: {
     project: string;
-    /** Default `'global'` (host `aiplatform.googleapis.com`); otherwise `{location}-aiplatform.googleapis.com`. */
+    /**
+     * Default `'global'` (host `aiplatform.googleapis.com`). The multi-regions
+     * `'us'` / `'eu'` use `aiplatform.{us|eu}.rep.googleapis.com`; any other
+     * location `{location}-aiplatform.googleapis.com` (as in `@google/genai`).
+     */
     location?: string;
     /** OAuth2 access token (scope `cloud-platform`), sent as `Authorization: Bearer`. */
     accessToken: KeySource;
@@ -56,7 +66,12 @@ export interface GeminiProviderOptions extends BaseProviderOptions {
 }
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com';
-const ENV_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY'] as const;
+/** Same order as `@google/genai`: GOOGLE_API_KEY wins when both are set. */
+const ENV_KEYS = ['GOOGLE_API_KEY', 'GEMINI_API_KEY'] as const;
+/** Caller headers that already authenticate a Google request (API key or OAuth token). */
+const AUTH_HEADERS = ['x-goog-api-key', 'authorization'] as const;
+/** A trailing path segment that is an API version (`v1`, `v1beta`, `v1alpha2`, …). */
+const VERSION_SEGMENT = /\/v\d+(?:(?:alpha|beta)\d*)?\/*$/i;
 
 const BASE_LIMITS: ProviderLimits = {
   maxQuestions: 1000,
@@ -75,29 +90,40 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
   const limits = mergeLimits(BASE_LIMITS, options.limits);
   const vertex = options.vertex;
 
+  /** Joins `{version}/{path}` to the base, unless the base already ends in a version segment. */
+  function versioned(base: string, version: string, path: string): string {
+    return VERSION_SEGMENT.test(base) ? joinUrl(base, path) : joinUrl(base, `${version}/${path}`);
+  }
+
   function endpoint(): string {
-    if (!vertex) {
-      return joinUrl(options.baseUrl ?? DEFAULT_BASE_URL, `${options.apiVersion ?? 'v1beta'}/decisions`);
-    }
+    if (!vertex) return versioned(options.baseUrl ?? DEFAULT_BASE_URL, options.apiVersion ?? 'v1beta', 'decisions');
     const location = vertex.location ?? 'global';
-    const base =
-      options.baseUrl ??
-      (location === 'global' ? 'https://aiplatform.googleapis.com' : `https://${location}-aiplatform.googleapis.com`);
-    return joinUrl(
-      base,
-      `v1beta1/projects/${encodeURIComponent(vertex.project)}/locations/${encodeURIComponent(location)}/decisions`,
+    return versioned(
+      options.baseUrl ?? vertexHost(location),
+      'v1beta1',
+      `projects/${encodeURIComponent(vertex.project)}/locations/${encodeURIComponent(location)}/decisions`,
     );
   }
 
-  async function authHeaders(model: string): Promise<Record<string, string>> {
+  function headers(model: string): Promise<Record<string, string>> {
+    const ctx = { provider: name, model };
     if (vertex) {
-      const token = await resolveKey(vertex.accessToken, []);
-      if (token === undefined) throw missingKeyError(name, model, []);
-      return { authorization: `Bearer ${token}` };
+      return buildHeaders(ctx, {}, options.headers, {
+        header: 'authorization',
+        format: (token) => `Bearer ${token}`,
+        callerAuthHeaders: AUTH_HEADERS,
+        source: vertex.accessToken,
+        envNames: [],
+        required: true,
+      });
     }
-    const key = await resolveKey(options.apiKey, ENV_KEYS);
-    if (key === undefined) throw missingKeyError(name, model, ENV_KEYS);
-    return { 'x-goog-api-key': key };
+    return buildHeaders(ctx, {}, options.headers, {
+      header: 'x-goog-api-key',
+      callerAuthHeaders: AUTH_HEADERS,
+      source: options.apiKey,
+      envNames: ENV_KEYS,
+      required: true,
+    });
   }
 
   return {
@@ -115,17 +141,22 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
       }
       const body = { model, input: encodeInput(request.input, name, model), questions };
 
-      const auth = await authHeaders(model);
       const res = await sendJson(
         { fetch: ctx.fetch, signal: ctx.signal, provider: name, model },
-        { url: endpoint(), method: 'POST', headers: { ...options.headers, ...auth }, body },
+        { url: endpoint(), method: 'POST', headers: await headers(model), body },
       );
       if (res.status < 200 || res.status >= 300) throw geminiError(res, name, model);
 
       const requestId = firstHeader(res.headers, ['x-request-id', 'request-id']);
-      const fail = (message: string) => invalidResponse(name, model, message, res.body, requestId);
+      const fail = (message: string) => invalidResponse(name, model, message, { body: res.body, requestId });
       const raw = res.body;
-      if (!isRecord(raw)) throw fail('response body is not a JSON object');
+      if (!isRecord(raw)) {
+        throw invalidResponse(name, model, 'response body is not a JSON object', {
+          body: raw,
+          requestId,
+          retryable: isTransientBody(raw),
+        });
+      }
 
       const feedback = raw['prompt_feedback'];
       if (isRecord(feedback) && typeof feedback['block_reason'] === 'string' && feedback['block_reason'] !== '') {
@@ -145,7 +176,8 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
       const wireAnswers = isRecord(raw['answers']) ? raw['answers'] : {};
       const answers: Record<string, ProviderAnswer> = {};
       for (const [id, question] of request.questions) {
-        const answer = wireAnswers[ids.toWire.get(id) ?? id];
+        const wireId = ids.toWire.get(id) ?? id;
+        const answer = Object.hasOwn(wireAnswers, wireId) ? wireAnswers[wireId] : undefined;
         if (!isRecord(answer)) throw fail(`missing answer for question "${id}"`);
         answers[id] = decodeAnswer(answer, question, id, fail);
       }
@@ -161,6 +193,13 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
   };
 }
 
+/** Vertex AI host for a location, following `@google/genai`. */
+function vertexHost(location: string): string {
+  if (location === 'global') return 'https://aiplatform.googleapis.com';
+  if (location === 'us' || location === 'eu') return `https://aiplatform.${location}.rep.googleapis.com`;
+  return `https://${location}-aiplatform.googleapis.com`;
+}
+
 // ---------------------------------------------------------------------------
 // Request encoding
 // ---------------------------------------------------------------------------
@@ -174,15 +213,10 @@ function encodeInput(input: readonly InputPart[], provider: string, model: strin
       case 'text':
         return { type: 'text', text: part.text };
       case 'json':
-        return { type: 'text', text: JSON.stringify(part.data) };
+        return { type: 'text', text: serializeJson(part.data, { provider, model }) };
       default: {
-        const inline = inlineMedia(part);
-        if (inline) {
-          if (inline.mimeType === undefined) {
-            throw invalidRequest(provider, model, `inline ${part.type} data requires a mimeType`);
-          }
-          return { type: part.type, data: inline.base64, mime_type: inline.mimeType };
-        }
+        const inline = inlineMediaWithMime(part, { provider, model });
+        if (inline) return { type: part.type, data: inline.base64, mime_type: inline.mimeType };
         if (part.url === undefined) {
           throw invalidRequest(provider, model, `${part.type} part needs either data or url`);
         }
@@ -220,10 +254,6 @@ function encodeQuestion(q: PreparedQuestion): Record<string, unknown> {
   }
 }
 
-function invalidRequest(provider: string, model: string, message: string): DecisionError {
-  return new DecisionError({ code: 'invalid_request', message: `${provider}: ${message}`, provider, model });
-}
-
 // ---------------------------------------------------------------------------
 // Response decoding
 // ---------------------------------------------------------------------------
@@ -250,7 +280,7 @@ function decodeAnswer(
     case 'choice': {
       const probs = answer['probabilities'];
       if (!isRecord(probs)) throw fail(`answer for "${id}" has no probabilities`);
-      const probabilities: Record<string, number> = {};
+      const probabilities = probabilityMap();
       for (const [option, value] of Object.entries(probs)) {
         const p = finiteNumber(value);
         if (p === undefined) throw fail(`answer for "${id}" has a non-finite probability for "${option}"`);
@@ -307,12 +337,14 @@ function decodeUsage(value: unknown): Usage | undefined {
  *  - 429 carrying RetryInfo → `rate_limited`, even though Gemini's standard
  *    429 text ("…check your plan and billing details") would otherwise look
  *    like a non-retryable quota error. The server's own retry advice wins.
+ *  - 400 naming a safety block → `content_blocked` (see {@link SAFETY_BLOCK}).
  */
 function geminiError(res: HttpResponse, provider: string, model: string): DecisionError {
   const error = errorFromResponse(res, { provider, model });
   let code: DecisionError['code'] | undefined;
   if (res.status === 400 && errorInfoReasons(res.body).includes('API_KEY_INVALID')) code = 'authentication';
   else if (res.status === 400 && error.providerCode === 'FAILED_PRECONDITION') code = 'permission';
+  else if (res.status === 400 && namesSafetyBlock(error, res.body)) code = 'content_blocked';
   else if (res.status === 429 && error.retryAfterMs !== undefined) code = 'rate_limited';
   if (code === undefined || code === error.code) return error;
   return new DecisionError({
@@ -326,6 +358,28 @@ function geminiError(res: HttpResponse, provider: string, model: string): Decisi
     ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
     ...(error.requestId !== undefined && { requestId: error.requestId }),
   });
+}
+
+/**
+ * HEURISTIC. Whether a block surfaces as a 200 with `prompt_feedback` or as an
+ * HTTP 400 is unsettled (gateway docs report 400s with codes such as
+ * `prohibited_content`), and Google documents no error reason for it. So a 400
+ * counts as a safety block when its message, status or ErrorInfo reason
+ * contains a BlockReason name or "block_reason"/"BlockReason". Whole words
+ * only, so field names like `safety_settings` do not match.
+ */
+const SAFETY_BLOCK = /\b(?:prohibited_content|image_safety|safety|blocklist|block_?reason)\b/i;
+
+function namesSafetyBlock(error: DecisionError, body: unknown): boolean {
+  const text = [error.providerCode ?? '', ...errorInfoReasons(body), errorMessage(body)].join(' ');
+  return SAFETY_BLOCK.test(text);
+}
+
+/** The raw `error.message` (the normalized DecisionError message also holds a prefix). */
+function errorMessage(body: unknown): string {
+  const root = Array.isArray(body) ? body[0] : body;
+  const error = isRecord(root) ? root['error'] : undefined;
+  return isRecord(error) && typeof error['message'] === 'string' ? error['message'] : '';
 }
 
 /** `reason`s of every `google.rpc.ErrorInfo` detail (tolerating array-wrapped bodies). */

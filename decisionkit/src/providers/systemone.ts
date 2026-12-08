@@ -18,20 +18,22 @@
  * OpenRouter SDK) and research/local.md (each server's own repo/docs).
  */
 import { DecisionError } from '../core/errors.js';
-import { firstHeader, joinUrl, sendJson } from '../core/http.js';
+import { firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { HttpResponse } from '../core/http.js';
 import type { InputPart, MediaPart, Modality, Usage } from '../types.js';
 import {
+  buildHeaders,
   errorFromResponse,
   finiteNumber,
   inlineMedia,
+  inlineMediaWithMime,
   invalidResponse,
   isRecord,
+  isTransientBody,
   labelWithDescription,
   mediaUrl,
   mergeLimits,
-  missingKeyError,
-  resolveKey,
+  probabilityMap,
   tokenCount,
   wireIds,
 } from './shared.js';
@@ -67,7 +69,11 @@ export interface SystemOneProviderOptions extends BaseProviderOptions {
    * `Authorization` is sent only if a key exists. Default false.
    */
   requireApiKey?: boolean;
-  /** Environment variables checked, in order, when `apiKey` is not set. */
+  /**
+   * Environment variables checked, in order, when `apiKey` is not set. Giving
+   * this explicitly always enables the env lookup; a preset's own env vars
+   * are only read as described in {@link SystemOnePresetConfig.envKeyHosts}.
+   */
   envKeys?: readonly string[];
   /** Jev: send `TypeSafe-Danger-Zone-Long-Context: true` (64k/32k → 262k tokens; slower, less accurate). */
   longContext?: boolean;
@@ -83,6 +89,15 @@ export interface SystemOnePresetConfig {
   readonly imageMode: SystemOneImageMode;
   readonly requireApiKey: boolean;
   readonly envKeys: readonly string[];
+  /**
+   * The vendor's own cloud hosts (subdomains included, HTTPS only). For a
+   * preset that does not require a key, `envKeys` are read only when the
+   * request goes to one of these, so e.g. an `OLLAMA_API_KEY` meant for
+   * Ollama Cloud never reaches a local or third-party server. Without
+   * `envKeyHosts` a keyless preset reads no env var unless `requireApiKey`
+   * is set. An explicit `apiKey` is always sent.
+   */
+  readonly envKeyHosts?: readonly string[];
   readonly requestIdHeaders: readonly string[];
   /** Merged over the defaults derived from `imageMode`. */
   readonly limits: Readonly<Partial<ProviderLimits>>;
@@ -132,7 +147,8 @@ export const SYSTEM_ONE_PRESETS: Readonly<
    * Ollama ≥0.35 (`:11434`). `instructions` required; 1–64 questions; base64
    * `images`. Choice allows 2–255 in the schema but the generic compiler most
    * models use enforces 2–26 (kev: 255) — raise `maxChoiceOptions` per model.
-   * No key locally; Ollama Cloud (`https://ollama.com`) needs OLLAMA_API_KEY.
+   * No key locally; Ollama Cloud (`https://ollama.com`) needs OLLAMA_API_KEY,
+   * which is read only when `baseUrl` points there.
    * Errors are `{"error": "msg"}`; validation is 400, not 422.
    */
   ollama: {
@@ -141,13 +157,15 @@ export const SYSTEM_ONE_PRESETS: Readonly<
     imageMode: 'images-base64',
     requireApiKey: false,
     envKeys: ['OLLAMA_API_KEY'],
+    envKeyHosts: ['ollama.com'],
     requestIdHeaders: [],
     limits: { maxQuestions: 64, maxChoiceOptions: 26, maxScoreLevels: 10 },
   },
   /**
    * Ollaya (`:11435`). 1–256 questions, choice ≤255 (model budgets apply),
    * score 2–10. No images on `/v1` (only on its native `/api/decide`).
-   * Key only if the daemon sets OLLAYA_API_KEY. 503 `QUEUE_FULL` + Retry-After.
+   * Key only if the daemon sets OLLAYA_API_KEY (read from env only with
+   * `requireApiKey: true`). 503 `QUEUE_FULL` + Retry-After.
    */
   ollaya: {
     baseUrl: 'http://127.0.0.1:11435',
@@ -159,13 +177,16 @@ export const SYSTEM_ONE_PRESETS: Readonly<
     limits: { maxQuestions: 256, maxChoiceOptions: 255, maxScoreLevels: 10 },
   },
   /**
-   * llama.cpp `llama-server`. Port 8080 is the long-standing default used by
-   * the Docker examples; newer READMEs list 9931 — set `baseUrl` accordingly.
+   * llama.cpp `llama-server`. Port 9931 is the default in the server README's
+   * flag table (`--port`, research/local.md); 8080, used by older Docker
+   * examples, collides with many other dev tools (and Perplexity's local
+   * Decider) — set `baseUrl` if your server listens there.
    * Images as data URLs; choice cap is per model (52 openjev, 255 others).
    * 501 when the loaded model is not a decision model or lacks vision.
+   * LLAMA_API_KEY is read from env only with `requireApiKey: true`.
    */
   llamacpp: {
-    baseUrl: 'http://127.0.0.1:8080',
+    baseUrl: 'http://127.0.0.1:9931',
     path: '/v1/systemone',
     imageMode: 'images-data-url',
     requireApiKey: false,
@@ -274,17 +295,13 @@ export function createSystemOneProvider(
   const imageMode = options.imageMode ?? preset?.imageMode ?? 'assets';
   const requireApiKey = options.requireApiKey ?? preset?.requireApiKey ?? false;
   const envKeys = options.envKeys ?? preset?.envKeys ?? [];
+  const readEnv = options.envKeys !== undefined || requireApiKey || isVendorHost(url, preset?.envKeyHosts ?? []);
   const requestIdHeaders = [...(options.requestIdHeaders ?? preset?.requestIdHeaders ?? []), 'x-request-id'];
   const limits = resolveLimits(imageMode, preset?.limits, options.limits);
-  const extraHeaders = options.headers ?? {};
-  const hasAuthHeader = Object.keys(extraHeaders).some((k) => k.toLowerCase() === 'authorization');
 
   async function decide(request: PreparedRequest, ctx: ProviderCallContext): Promise<ProviderResponse> {
     const model = ctx.model;
     const ids = wireIds(request.questions.map(([id]) => id));
-
-    const key = await resolveKey(options.apiKey, envKeys);
-    if (requireApiKey && !key && !hasAuthHeader) throw missingKeyError(name, model, envKeys);
 
     const questions = Object.fromEntries(
       request.questions.map(([id, q]) => [ids.toWire.get(id) ?? id, toWireQuestion(q)]),
@@ -292,11 +309,16 @@ export function createSystemOneProvider(
     const input = buildInput(request, imageMode, { provider: name, model });
     const body: Record<string, unknown> = { model, state: input.state, questions, ...input.media };
 
-    const headers: Record<string, string> = {};
-    if (key) headers['authorization'] = `Bearer ${key}`;
-    if (input.media.assets) headers['typesafe-danger-zone-images'] = 'true';
-    if (options.longContext) headers['typesafe-danger-zone-long-context'] = 'true';
-    Object.assign(headers, extraHeaders);
+    const base: Record<string, string> = {};
+    if (input.media.assets) base['typesafe-danger-zone-images'] = 'true';
+    if (options.longContext) base['typesafe-danger-zone-long-context'] = 'true';
+    const headers = await buildHeaders({ provider: name, model }, base, options.headers, {
+      header: 'authorization',
+      format: (key) => `Bearer ${key}`,
+      source: options.apiKey,
+      envNames: readEnv ? envKeys : [],
+      required: requireApiKey,
+    });
 
     const res = await sendJson(
       { fetch: ctx.fetch, signal: ctx.signal, provider: name, model },
@@ -313,6 +335,20 @@ export function createSystemOneProvider(
     limits: () => limits,
     decide,
   };
+}
+
+/** Whether `url` is HTTPS to one of `hosts` or a subdomain of one. */
+function isVendorHost(url: string, hosts: readonly string[]): boolean {
+  if (hosts.length === 0) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  return hosts.some((h) => host === h || host.endsWith(`.${h}`));
 }
 
 // ---------------------------------------------------------------------------
@@ -388,7 +424,7 @@ function buildInput(
 ): { state: unknown; media: WireMedia } {
   const elements: unknown[] = [];
   const media: WireMedia = {};
-  const placeholder = placeholderFactory(request);
+  const placeholder = placeholderFactory(request, ctx);
 
   for (const part of request.input) {
     if (part.type === 'text') elements.push(part.text);
@@ -414,11 +450,12 @@ function buildInput(
 }
 
 /** Yields `<image-1>`, `<image-2>`, …, switching the stem if the request text already contains it. */
-function placeholderFactory(request: PreparedRequest): () => string {
-  const haystack = JSON.stringify([
-    request.input.map((p: InputPart) => (p.type === 'text' ? p.text : p.type === 'json' ? p.data : null)),
-    request.questions,
-  ]);
+function placeholderFactory(request: PreparedRequest, ctx: { provider: string; model: string }): () => string {
+  // Also validates JSON parts up front: unserialisable data is an invalid_request.
+  const haystack = serializeJson(
+    [request.input.map((p: InputPart) => (p.type === 'text' ? p.text : p.type === 'json' ? p.data : null)), request.questions],
+    ctx,
+  );
   let stem = 'image';
   while (haystack.includes(`<${stem}-`)) stem += '_';
   let n = 0;
@@ -426,17 +463,12 @@ function placeholderFactory(request: PreparedRequest): () => string {
 }
 
 function assetImage(part: MediaPart, ctx: { provider: string; model: string }): { format: 'png' | 'jpeg'; data_base64: string } {
-  const inline = inlineMedia(part);
+  const inline = inlineMediaWithMime(part, ctx);
   if (!inline) throw unsupported(ctx, 'images must be sent inline (bytes, base64 or data URL), not by URL.');
-  const mime = inline.mimeType?.toLowerCase();
+  const mime = inline.mimeType.toLowerCase();
   // The server sniffs the bytes; `format` is a required hint (png | jpg | jpeg).
-  const format =
-    mime === 'image/png' || (mime === undefined && inline.base64.startsWith('iVBOR'))
-      ? 'png'
-      : mime === 'image/jpeg' || mime === 'image/jpg' || (mime === undefined && inline.base64.startsWith('/9j/'))
-        ? 'jpeg'
-        : undefined;
-  if (!format) throw unsupported(ctx, `image type ${mime ?? '(unknown)'} is not supported; use PNG or JPEG.`);
+  const format = mime === 'image/png' ? 'png' : mime === 'image/jpeg' || mime === 'image/jpg' ? 'jpeg' : undefined;
+  if (!format) throw unsupported(ctx, `image type ${mime} is not supported; use PNG or JPEG.`);
   return { format, data_base64: inline.base64 };
 }
 
@@ -447,7 +479,7 @@ function base64Image(part: MediaPart, ctx: { provider: string; model: string }):
 }
 
 function dataUrlImage(part: MediaPart, ctx: { provider: string; model: string }): string {
-  const url = mediaUrl(part);
+  const url = mediaUrl(part, ctx);
   if (!url) throw unsupported(ctx, 'image part has neither data nor url.');
   return url;
 }
@@ -499,18 +531,24 @@ function parseResponse(
   const requestId =
     firstHeader(res.headers, ctx.requestIdHeaders) ??
     (isRecord(body) && typeof body['id'] === 'string' && body['id'] ? body['id'] : undefined);
-  const fail = (message: string) => invalidResponse(ctx.provider, ctx.model, message, body, requestId);
+  const fail = (message: string) => invalidResponse(ctx.provider, ctx.model, message, { body, requestId });
 
-  if (!isRecord(body) || !isRecord(body['answers'])) throw fail('response has no `answers` object.');
+  if (!isRecord(body)) {
+    throw invalidResponse(ctx.provider, ctx.model, 'response body is not a JSON object.', {
+      body,
+      requestId,
+      retryable: isTransientBody(body),
+    });
+  }
+  if (!isRecord(body['answers'])) throw fail('response has no `answers` object.');
   const wireAnswers = body['answers'];
-  const warnings: string[] = [];
   const answers: Record<string, ProviderAnswer> = {};
 
   for (const [id, question] of request.questions) {
     const wireId = toWire.get(id) ?? id;
     const raw = Object.hasOwn(wireAnswers, wireId) ? wireAnswers[wireId] : undefined;
     if (!isRecord(raw)) throw fail(`missing answer for question "${id}".`);
-    answers[id] = parseAnswer(raw, question, id, fail, warnings);
+    answers[id] = parseAnswer(raw, question, id, fail);
   }
 
   const usage = parseUsage(body['usage']);
@@ -520,7 +558,6 @@ function parseResponse(
     ...(typeof body['model'] === 'string' && body['model'] && { model: body['model'] }),
     ...(usage && { usage }),
     ...(requestId !== undefined && { requestId }),
-    ...(warnings.length > 0 && { warnings }),
   };
 }
 
@@ -531,7 +568,6 @@ function parseAnswer(
   question: PreparedQuestion,
   id: string,
   fail: (message: string) => DecisionError,
-  warnings: string[],
 ): ProviderAnswer {
   const type = raw['type'];
   // OpenRouter relays refusals from non-TypeSafe upstreams; native Jev never refuses.
@@ -553,47 +589,41 @@ function parseAnswer(
       if (probability === undefined) throw fail(`noul answer for "${id}" has no probability.`);
       return { type: 'boolean', probability, ...conf };
     }
+    // OpenRouter marks probabilities optional, but a bare argmax is not a
+    // distribution: rather than fabricate 100% certainty (which would defeat
+    // confidence thresholds), reject it, as the OpenAI adapter does.
     case 'choice': {
       const choice = typeof raw['choice'] === 'string' ? raw['choice'] : undefined;
       const probs = raw['probabilities'];
-      if (isRecord(probs)) {
-        const probabilities = Object.fromEntries(
-          Object.entries(probs).flatMap(([k, v]) => {
-            const p = finiteNumber(v);
-            return p === undefined ? [] : [[k, p] as const];
-          }),
-        );
-        return { type: 'choice', probabilities, ...(choice !== undefined && { choice }), ...conf };
+      if (!isRecord(probs)) throw fail(`choice answer for "${id}" has no probabilities.`);
+      const probabilities = probabilityMap();
+      for (const [option, value] of Object.entries(probs)) {
+        const p = finiteNumber(value);
+        if (p === undefined) throw fail(`choice answer for "${id}" has a non-finite probability for "${option}".`);
+        probabilities[option] = p;
       }
-      // OpenRouter marks probabilities optional; fall back to the reported argmax.
-      if (choice === undefined) throw fail(`choice answer for "${id}" has neither probabilities nor a choice.`);
-      warnings.push(`${id}: no probabilities reported; treating "${choice}" as certain.`);
-      return { type: 'choice', probabilities: { [choice]: 1 }, choice, ...conf };
+      return { type: 'choice', probabilities, ...(choice !== undefined && { choice }), ...conf };
     }
     case 'score': {
       const levels = question.levels.length;
       const score = finiteNumber(raw['score']);
       const probs = raw['probabilities'];
-      const entries: Array<[unknown, unknown]> = Array.isArray(probs)
+      // `{ "0": p0, "1": p1, … }`, or a plain array from some servers.
+      const entries: Array<[string, unknown]> | undefined = Array.isArray(probs)
         ? probs.map((p, i) => [String(i), p])
         : isRecord(probs)
           ? Object.entries(probs)
-          : [];
-      if (entries.length > 0) {
-        const probabilities = new Array<number>(levels).fill(0);
-        for (const [k, v] of entries) {
-          const index = Number(k);
-          const p = finiteNumber(v);
-          if (Number.isInteger(index) && index >= 0 && index < levels && p !== undefined) probabilities[index] = p;
-        }
-        return { type: 'score', probabilities, ...(score !== undefined && { score }), ...conf };
-      }
-      if (score === undefined) throw fail(`score answer for "${id}" has neither probabilities nor a score.`);
-      const level = Math.min(levels - 1, Math.max(0, Math.round(score)));
-      warnings.push(`${id}: no probabilities reported; treating level ${level} as certain.`);
+          : undefined;
+      if (entries === undefined || entries.length === 0) throw fail(`score answer for "${id}" has no probabilities.`);
       const probabilities = new Array<number>(levels).fill(0);
-      probabilities[level] = 1;
-      return { type: 'score', probabilities, score, ...conf };
+      for (const [key, value] of entries) {
+        const index = Number(key);
+        if (!/^\d+$/.test(key) || index >= levels) throw fail(`score answer for "${id}" has an unknown level "${key}".`);
+        const p = finiteNumber(value);
+        if (p === undefined) throw fail(`score answer for "${id}" has a non-finite probability for level ${key}.`);
+        probabilities[index] = p;
+      }
+      return { type: 'score', probabilities, ...(score !== undefined && { score }), ...conf };
     }
   }
 }

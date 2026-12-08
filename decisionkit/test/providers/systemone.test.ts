@@ -240,7 +240,7 @@ describe('System One presets, URLs and auth', () => {
     ['perplexity', 'https://api.perplexity.ai/v1/decisions'],
     ['ollama', 'http://localhost:11434/v1/systemone'],
     ['ollaya', 'http://127.0.0.1:11435/v1/systemone'],
-    ['llamacpp', 'http://127.0.0.1:8080/v1/systemone'],
+    ['llamacpp', 'http://127.0.0.1:9931/v1/systemone'],
     ['lmstudio', 'http://localhost:1234/v1/systemone'],
     ['vllm', 'http://localhost:8000/v1/systemone'],
     ['sglang', 'http://127.0.0.1:30000/v1/systemone'],
@@ -269,16 +269,17 @@ describe('System One presets, URLs and auth', () => {
   });
 
   it.each([
-    ['jev', 'TYPESAFE_API_KEY'],
-    ['openrouter', 'OPENROUTER_API_KEY'],
-    ['perplexity', 'PERPLEXITY_API_KEY'],
-    ['ollama', 'OLLAMA_API_KEY'],
-    ['ollaya', 'OLLAYA_API_KEY'],
-    ['llamacpp', 'LLAMA_API_KEY'],
-  ] as const)('%s reads %s', async (preset, env) => {
+    ['jev', 'TYPESAFE_API_KEY', {}],
+    ['openrouter', 'OPENROUTER_API_KEY', {}],
+    ['perplexity', 'PERPLEXITY_API_KEY', {}],
+    // Keyless local presets read their env var only for the vendor cloud or when a key is required.
+    ['ollama', 'OLLAMA_API_KEY', { baseUrl: 'https://ollama.com' }],
+    ['ollaya', 'OLLAYA_API_KEY', { requireApiKey: true }],
+    ['llamacpp', 'LLAMA_API_KEY', { requireApiKey: true }],
+  ] as const)('%s reads %s', async (preset, env, extra) => {
     vi.stubEnv(env, 'env-key');
     const fetch = fakeFetch(okBool);
-    await createSystemOneProvider(preset, { preset }).decide(oneBool, ctxFor(fetch));
+    await createSystemOneProvider(preset, { preset, ...extra }).decide(oneBool, ctxFor(fetch));
     expect(fetch.calls[0]!.headers['authorization']).toBe('Bearer env-key');
   });
 
@@ -389,7 +390,7 @@ describe('System One response parsing', () => {
         answers: {
           isBilling: { type: 'noul', noul: 0.02, probabilities: { yes: 0.02, no: 0.98 }, confidence: 0.95 },
           sentiment: { type: 'choice', choice: 'calm', probabilities: { calm: 0.97, frustrated: 0.01, angry: 0.02 }, confidence: 0.9, x_label_mass: 0.9 },
-          urgency: { type: 'score', score: 0.4, probabilities: { '2': 0.1, '0': 0.7, '1': 0.2, '9': 0.5 }, confidence: 0.65 },
+          urgency: { type: 'score', score: 0.4, probabilities: { '2': 0.1, '0': 0.7, '1': 0.2 }, confidence: 0.65 },
         },
         usage: { input_tokens: null, output_tokens: null },
         diagnostics: { isBilling: { label_mass: 0.98 } },
@@ -420,23 +421,6 @@ describe('System One response parsing', () => {
     expect(out.requestId).toBe('gen-1');
   });
 
-  it('falls back to the reported choice/score when probabilities are absent, with warnings', async () => {
-    const fetch = fakeFetch({
-      json: {
-        answers: {
-          isBilling: { type: 'noul', noul: 0.5 },
-          sentiment: { type: 'choice', choice: 'angry' },
-          urgency: { type: 'score', score: 1.6 },
-        },
-      },
-    });
-    const out = await createSystemOneProvider('or', { preset: 'openrouter', apiKey: 'k' }).decide(request, ctxFor(fetch));
-    expect(out.answers['sentiment']).toEqual({ type: 'choice', choice: 'angry', probabilities: { angry: 1 } });
-    expect(out.answers['urgency']).toEqual({ type: 'score', score: 1.6, probabilities: [0, 0, 1] });
-    expect(out.warnings).toHaveLength(2);
-    expect(out.model).toBeUndefined();
-  });
-
   it.each([
     ['an unknown answer type (box)', { spam: { type: 'box', box: { top: 0, bottom: 1, left: 0, right: 1 }, confidence: null } }],
     ['a missing answer', {}],
@@ -446,7 +430,7 @@ describe('System One response parsing', () => {
     const fetch = fakeFetch({ json: { model: 'm', answers } });
     const err = await rejection(createSystemOneProvider('j', { preset: 'jev', apiKey: 'k' }).decide(oneBool, ctxFor(fetch)));
     expect(err.code).toBe('invalid_response');
-    expect(err.retryable).toBe(true);
+    expect(err.retryable).toBe(false);
   });
 
   it('rejects a non-JSON 200 body', async () => {
@@ -514,5 +498,160 @@ describe('System One errors', () => {
       json: { error: 'queue is full', code: 'QUEUE_FULL' },
     });
     expect(err).toMatchObject({ code: 'overloaded', retryable: true, retryAfterMs: 1000, providerCode: 'QUEUE_FULL', requestId: 'r-1' });
+  });
+});
+
+describe('System One review regressions', () => {
+  const scoreRequest: PreparedRequest = {
+    input: [{ type: 'text', text: 'x' }],
+    questions: [['u', { type: 'score', instructions: 'Urgent?', levels: [{ label: 'low' }, { label: 'mid' }, { label: 'high' }] }]],
+  };
+  const choiceRequest: PreparedRequest = {
+    input: [{ type: 'text', text: 'x' }],
+    questions: [['job', { type: 'choice', instructions: 'Job?', options: [{ value: 'constructor' }, { value: 'architect' }] }]],
+  };
+
+  describe('caller headers', () => {
+    it('a caller Authorization header is sent alone: no env key, no duplicate, no missing-key error', async () => {
+      vi.stubEnv('TYPESAFE_API_KEY', 'envkey');
+      const fetch = fakeFetch(okBool);
+      await createSystemOneProvider('jev', { preset: 'jev', headers: { Authorization: 'Bearer custom' } }).decide(
+        oneBool,
+        ctxFor(fetch),
+      );
+      expect(fetch.calls[0]!.headers['authorization']).toBe('Bearer custom');
+
+      vi.stubEnv('TYPESAFE_API_KEY', '');
+      const keyFn = vi.fn(() => 'fn');
+      await createSystemOneProvider('jev', { preset: 'jev', apiKey: keyFn, headers: { authorization: 'Bearer c2' } }).decide(
+        oneBool,
+        ctxFor(fetch),
+      );
+      expect(fetch.calls[1]!.headers['authorization']).toBe('Bearer c2');
+      expect(keyFn).not.toHaveBeenCalled();
+    });
+
+    it('caller header names are lower-cased so they replace ours', async () => {
+      const fetch = fakeFetch(okBool);
+      await createSystemOneProvider('jev', {
+        preset: 'jev',
+        apiKey: 'k',
+        headers: { 'TypeSafe-Danger-Zone-Long-Context': 'false' },
+        longContext: true,
+      }).decide(oneBool, ctxFor(fetch));
+      expect(fetch.calls[0]!.headers['typesafe-danger-zone-long-context']).toBe('false');
+    });
+  });
+
+  describe('env keys of local presets', () => {
+    it.each([
+      ['http://localhost:11434', undefined],
+      ['https://ollama.com', 'Bearer cloud'],
+      ['https://api.ollama.com/', 'Bearer cloud'],
+      ['https://notollama.com', undefined],
+      ['https://ollama.com.evil.example', undefined],
+    ])('ollama at %s → authorization %s', async (baseUrl, auth) => {
+      vi.stubEnv('OLLAMA_API_KEY', 'cloud');
+      const fetch = fakeFetch(okBool);
+      await createSystemOneProvider('o', { preset: 'ollama', baseUrl }).decide(oneBool, ctxFor(fetch, 'm'));
+      expect(fetch.calls[0]!.headers['authorization']).toBe(auth);
+    });
+
+    it('reads a local preset env key when requireApiKey is true, and always uses an explicit apiKey', async () => {
+      vi.stubEnv('OLLAMA_API_KEY', 'cloud');
+      vi.stubEnv('LLAMA_API_KEY', 'llama');
+      const fetch = fakeFetch(okBool);
+      await createSystemOneProvider('o', { preset: 'ollama', requireApiKey: true }).decide(oneBool, ctxFor(fetch, 'm'));
+      await createSystemOneProvider('l', { preset: 'llamacpp' }).decide(oneBool, ctxFor(fetch, 'm'));
+      await createSystemOneProvider('l', { preset: 'llamacpp', apiKey: 'explicit' }).decide(oneBool, ctxFor(fetch, 'm'));
+      expect(fetch.calls.map((c) => c.headers['authorization'])).toEqual(['Bearer cloud', undefined, 'Bearer explicit']);
+    });
+  });
+
+  it('llama.cpp defaults to llama-server port 9931', async () => {
+    const fetch = fakeFetch(okBool);
+    await createSystemOneProvider('l', { preset: 'llamacpp' }).decide(oneBool, ctxFor(fetch, 'm'));
+    expect(fetch.calls[0]!.url).toBe('http://127.0.0.1:9931/v1/systemone');
+  });
+
+  describe('media', () => {
+    it('case-insensitive data URLs and sniffed bytes become data URLs (llama.cpp)', async () => {
+      const fetch = fakeFetch(okBool);
+      await createSystemOneProvider('l', { preset: 'llamacpp' }).decide(
+        { ...oneBool, input: [{ type: 'image', data: 'data:Image/PNG;Base64,iVBORw0KGgo=' }, { type: 'image', data: PNG }] },
+        ctxFor(fetch, 'm'),
+      );
+      expect(fetch.calls[0]!.body.images).toEqual([`data:image/png;base64,${PNG_B64}`, `data:image/png;base64,${PNG_B64}`]);
+    });
+
+    it('undetectable bytes without a mimeType → invalid_request (data-URL and assets modes)', async () => {
+      const fetch = fakeFetch(okBool);
+      const input = [{ type: 'image' as const, data: new Uint8Array([1, 2, 3, 4]) }];
+      for (const preset of ['llamacpp', 'jev'] as const) {
+        const err = await rejection(createSystemOneProvider('p', { preset, apiKey: 'k' }).decide({ ...oneBool, input }, ctxFor(fetch)));
+        expect(err).toMatchObject({ code: 'invalid_request', retryable: false });
+        expect(err.message).toContain('mimeType is required for inline media whose type cannot be detected');
+      }
+      expect(fetch.calls).toHaveLength(0);
+    });
+
+    it('sniffed WebP is still unsupported for Jev assets (PNG/JPEG only)', async () => {
+      const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+      const err = await rejection(
+        createSystemOneProvider('j', { preset: 'jev', apiKey: 'k' }).decide(
+          { ...oneBool, input: [{ type: 'image', data: webp }] },
+          ctxFor(fakeFetch(okBool)),
+        ),
+      );
+      expect(err.code).toBe('unsupported');
+    });
+  });
+
+  it.each([
+    ['a BigInt', { n: 1n }],
+    ['a circular reference', (() => { const a: Record<string, unknown> = {}; a['a'] = a; return a; })()],
+  ])('JSON input with %s → non-retryable invalid_request without fetching', async (_name, data) => {
+    const fetch = fakeFetch(okBool);
+    const err = await rejection(
+      createSystemOneProvider('j', { preset: 'jev', apiKey: 'k' }).decide({ ...oneBool, input: [{ type: 'json', data }] }, ctxFor(fetch)),
+    );
+    expect(err).toMatchObject({ code: 'invalid_request', retryable: false });
+    expect(fetch.calls).toHaveLength(0);
+  });
+
+  describe('decoding', () => {
+    const decode = (request: PreparedRequest, answers: unknown) =>
+      createSystemOneProvider('or', { preset: 'openrouter', apiKey: 'k' }).decide(request, ctxFor(fakeFetch({ json: { answers } })));
+
+    it.each([
+      ['a choice without probabilities', choiceRequest, { job: { type: 'choice', choice: 'architect' } }],
+      ['a score without probabilities', scoreRequest, { u: { type: 'score', score: 1.6 } }],
+      ['an out-of-range score level', scoreRequest, { u: { type: 'score', probabilities: { '0': 0.5, '3': 0.5 } } }],
+      ['a malformed score key', scoreRequest, { u: { type: 'score', probabilities: { '0': 0.5, '1.0': 0.5 } } }],
+      ['a negative score key', scoreRequest, { u: { type: 'score', probabilities: { '-1': 0.5, '0': 0.5 } } }],
+      ['a non-numeric score key', scoreRequest, { u: { type: 'score', probabilities: { low: 1 } } }],
+      ['too many array entries', scoreRequest, { u: { type: 'score', probabilities: [0.1, 0.1, 0.1, 0.7] } }],
+      ['a non-finite choice probability', choiceRequest, { job: { type: 'choice', probabilities: { architect: 'x' } } }],
+      ['an unknown answer type', choiceRequest, { job: { type: 'box' } }],
+    ])('rejects %s as non-retryable invalid_response (no fabricated certainty)', async (_name, request, answers) => {
+      const err = await rejection(decode(request, answers));
+      expect(err).toMatchObject({ code: 'invalid_response', retryable: false });
+    });
+
+    it.each([
+      ['a non-JSON body', { text: 'Bad Gateway' }],
+      ['a truncated body', { text: '{"answers":{"spam":' }],
+      ['an empty body', { text: '' }],
+    ])('marks %s as retryable invalid_response', async (_name, responder) => {
+      const err = await rejection(createSystemOneProvider('j', { preset: 'jev', apiKey: 'k' }).decide(oneBool, ctxFor(fakeFetch(responder))));
+      expect(err).toMatchObject({ code: 'invalid_response', retryable: true });
+    });
+
+    it('an option named like an Object.prototype key that the server omitted reads as absent', async () => {
+      const out = await decode(choiceRequest, { job: { type: 'choice', choice: 'architect', probabilities: { architect: 1 } } });
+      const answer = out.answers['job'] as { probabilities: Record<string, number> };
+      expect(answer.probabilities['constructor']).toBeUndefined();
+      expect(answer.probabilities['architect']).toBe(1);
+    });
   });
 });

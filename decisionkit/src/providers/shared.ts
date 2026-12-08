@@ -1,6 +1,6 @@
 import { DecisionError } from '../core/errors.js';
 import type { HttpResponse } from '../core/http.js';
-import { firstHeader, httpError, parseDurationMs, retryAfterFromHeaders } from '../core/http.js';
+import { firstHeader, httpError, lowercaseHeaders, parseDurationMs, retryAfterFromHeaders } from '../core/http.js';
 import type { MediaPart } from '../types.js';
 import type { KeySource, ProviderLimits } from './types.js';
 
@@ -43,17 +43,81 @@ export function missingKeyError(provider: string, model: string, envNames: reado
   });
 }
 
+export interface AuthHeaderSpec {
+  /** Header the resolved credential is sent in, e.g. `authorization` or `x-goog-api-key`. */
+  header: string;
+  /** Builds the header value from the key. Default: the key itself. */
+  format?: (key: string) => string;
+  /**
+   * Caller-header names (any case) that already carry credentials. If the
+   * caller sets one, its value is used as-is and the key is not resolved at
+   * all (no env read, no missing-key error). Default: `[header]`.
+   */
+  callerAuthHeaders?: readonly string[];
+  /** Explicit key (or key function); always used when given. */
+  source: KeySource | undefined;
+  /** Env vars read, in order, when `source` is unset. */
+  envNames: readonly string[];
+  /** Raise the missing-key error when no credential is available. */
+  required: boolean;
+}
+
+/**
+ * Builds request headers: `base` ← resolved auth ← caller `headers`, every
+ * name lower-cased so a caller value replaces ours instead of being
+ * comma-joined into a duplicate (e.g. `Bearer env, Bearer custom`).
+ */
+export async function buildHeaders(
+  ctx: { provider: string; model: string },
+  base: Readonly<Record<string, string>>,
+  caller: Readonly<Record<string, string>> | undefined,
+  auth: AuthHeaderSpec,
+): Promise<Record<string, string>> {
+  const callerHeaders = lowercaseHeaders(caller);
+  const authNames = (auth.callerAuthHeaders ?? [auth.header]).map((n) => n.toLowerCase());
+  const headers = lowercaseHeaders(base);
+  if (!authNames.some((n) => Object.hasOwn(callerHeaders, n))) {
+    const key = await resolveKey(auth.source, auth.envNames);
+    if (key !== undefined) headers[auth.header.toLowerCase()] = auth.format ? auth.format(key) : key;
+    else if (auth.required) throw missingKeyError(ctx.provider, ctx.model, auth.envNames);
+  }
+  return Object.assign(headers, callerHeaders);
+}
+
 // ---------------------------------------------------------------------------
 // Media encoding
 // ---------------------------------------------------------------------------
 
-const DATA_URL = /^data:([^;,]+)?(?:;[^,]*)?;base64,(.*)$/s;
+/** `data:<mime>[;params];base64,<payload>`; scheme, parameter and MIME type are case-insensitive. */
+const DATA_URL = /^data:([^;,]+)?(?:;[^,]*)?;base64,(.*)$/is;
 
-/** Splits a `data:<mime>;base64,<payload>` URL. */
+/** Splits a `data:<mime>;base64,<payload>` URL. The MIME type is lower-cased. */
 export function parseDataUrl(url: string): { mimeType: string | undefined; base64: string } | undefined {
   const match = DATA_URL.exec(url);
   if (!match) return undefined;
-  return { mimeType: match[1], base64: match[2] ?? '' };
+  return { mimeType: match[1]?.trim().toLowerCase() || undefined, base64: match[2] ?? '' };
+}
+
+/** Detects PNG, JPEG, GIF and WebP from their magic bytes. */
+export function sniffImageMime(bytes: Uint8Array): string | undefined {
+  const at = (offset: number, ...sig: number[]) => sig.every((b, i) => bytes[offset + i] === b);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return 'image/gif'; // "GIF8" (GIF87a / GIF89a)
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp'; // "RIFF" … "WEBP"
+  return undefined;
+}
+
+/** {@link sniffImageMime} on the first bytes of a base64 payload. */
+function sniffBase64ImageMime(base64: string): string | undefined {
+  const head = base64.replace(/\s+/g, '').slice(0, 16);
+  const usable = head.slice(0, head.length - (head.length % 4));
+  try {
+    const binary = atob(usable.replace(/-/g, '+').replace(/_/g, '/'));
+    return sniffImageMime(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+  } catch {
+    return undefined;
+  }
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -70,26 +134,58 @@ export function bytesToBase64(bytes: Uint8Array): string {
 /**
  * Returns base64 payload + MIME type for an inline media part.
  * Accepts raw bytes, a bare base64 string, or a data URL in `data` or `url`.
+ * The MIME type is the part's, else the data URL's, else (images only)
+ * sniffed from the bytes; undefined when none of those yields one.
  */
 export function inlineMedia(part: MediaPart): { base64: string; mimeType: string | undefined } | undefined {
-  if (part.data instanceof Uint8Array) return { base64: bytesToBase64(part.data), mimeType: part.mimeType };
+  if (part.data instanceof Uint8Array) {
+    const sniffed = part.type === 'image' ? sniffImageMime(part.data) : undefined;
+    return { base64: bytesToBase64(part.data), mimeType: part.mimeType ?? sniffed };
+  }
+  let found: { base64: string; mimeType: string | undefined } | undefined;
   if (typeof part.data === 'string') {
     const parsed = parseDataUrl(part.data);
-    if (parsed) return { base64: parsed.base64, mimeType: part.mimeType ?? parsed.mimeType };
-    return { base64: part.data, mimeType: part.mimeType };
-  }
-  if (part.url) {
+    found = parsed
+      ? { base64: parsed.base64, mimeType: part.mimeType ?? parsed.mimeType }
+      : { base64: part.data, mimeType: part.mimeType };
+  } else if (part.url) {
     const parsed = parseDataUrl(part.url);
-    if (parsed) return { base64: parsed.base64, mimeType: part.mimeType ?? parsed.mimeType };
+    if (parsed) found = { base64: parsed.base64, mimeType: part.mimeType ?? parsed.mimeType };
   }
-  return undefined;
+  if (found && found.mimeType === undefined && part.type === 'image') found.mimeType = sniffBase64ImageMime(found.base64);
+  return found;
 }
 
-/** A `data:` URL for an inline part, or the remote URL. */
-export function mediaUrl(part: MediaPart): string | undefined {
+/**
+ * {@link inlineMedia}, but a MIME type is mandatory: throws `invalid_request`
+ * when it is neither given nor detectable (rather than guessing
+ * `application/octet-stream`, which servers reject or misread).
+ */
+export function inlineMediaWithMime(
+  part: MediaPart,
+  ctx: { provider: string; model: string },
+): { base64: string; mimeType: string } | undefined {
   const inline = inlineMedia(part);
-  if (inline) return `data:${inline.mimeType ?? 'application/octet-stream'};base64,${inline.base64}`;
+  if (!inline) return undefined;
+  if (inline.mimeType === undefined) {
+    throw invalidRequest(
+      ctx.provider,
+      ctx.model,
+      `mimeType is required for inline media whose type cannot be detected (${part.type} part).`,
+    );
+  }
+  return { base64: inline.base64, mimeType: inline.mimeType };
+}
+
+/** A `data:` URL for an inline part (MIME type required, see {@link inlineMediaWithMime}), or the remote URL. */
+export function mediaUrl(part: MediaPart, ctx: { provider: string; model: string }): string | undefined {
+  const inline = inlineMediaWithMime(part, ctx);
+  if (inline) return `data:${inline.mimeType};base64,${inline.base64}`;
   return part.url;
+}
+
+export function invalidRequest(provider: string, model: string, message: string): DecisionError {
+  return new DecisionError({ code: 'invalid_request', message: `${provider}: ${message}`, retryable: false, provider, model });
 }
 
 // ---------------------------------------------------------------------------
@@ -197,23 +293,47 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * An answer the adapter cannot understand. `retryable` defaults to false: a
+ * well-formed body with the wrong shape (unknown answer type, missing or
+ * duplicate probabilities) is deterministic, so retrying the same target
+ * only repeats it. Pass `retryable: true` only for transient damage, see
+ * {@link isTransientBody}.
+ */
 export function invalidResponse(
   provider: string,
   model: string,
   message: string,
-  body?: unknown,
-  requestId?: string,
+  options: { body?: unknown; requestId?: string | undefined; retryable?: boolean } = {},
 ): DecisionError {
   return new DecisionError({
     code: 'invalid_response',
     message: `${provider}: ${message}`,
     provider,
     model,
-    ...(body !== undefined && { body }),
-    ...(requestId !== undefined && { requestId }),
-    // A garbled answer may be transient (proxy, truncated body); allow one retry.
-    retryable: true,
+    ...(options.body !== undefined && { body: options.body }),
+    ...(options.requestId !== undefined && { requestId: options.requestId }),
+    retryable: options.retryable ?? false,
   });
+}
+
+/**
+ * True when a 2xx body was empty or not parseable JSON (`sendJson` then hands
+ * back the raw text): a proxy page or a truncated transfer, worth one retry.
+ */
+export function isTransientBody(body: unknown): boolean {
+  return body === undefined || typeof body === 'string';
+}
+
+/**
+ * A probability map without a prototype, so looking up an option the server
+ * omitted (`"constructor"`, `"toString"`, …) yields undefined, not an
+ * inherited Object member.
+ */
+export function probabilityMap(entries: Iterable<readonly [string, number]> = []): Record<string, number> {
+  const map = Object.create(null) as Record<string, number>;
+  for (const [key, value] of entries) map[key] = value;
+  return map;
 }
 
 /** Returns a finite number or undefined. */

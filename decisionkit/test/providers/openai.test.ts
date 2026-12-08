@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DecisionError } from '../../src/core/errors.js';
 import type { FetchLike } from '../../src/core/http.js';
 import { createOpenAIProvider } from '../../src/providers/openai.js';
@@ -446,6 +446,225 @@ describe('createOpenAIProvider', () => {
       expect(fetch.calls[0]!.signal).toBe(controller.signal);
       expect(error).not.toBeInstanceOf(DecisionError);
       expect((error as Error).name).toBe('AbortError');
+    });
+  });
+});
+
+describe('openai provider: review regressions', () => {
+  let savedKey: string | undefined;
+  beforeEach(() => {
+    savedKey = process.env['OPENAI_API_KEY'];
+    delete process.env['OPENAI_API_KEY'];
+  });
+  afterEach(() => {
+    if (savedKey === undefined) delete process.env['OPENAI_API_KEY'];
+    else process.env['OPENAI_API_KEY'] = savedKey;
+  });
+
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0]);
+  const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  const imageRequest = (part: PreparedRequest['input'][number]): PreparedRequest => ({
+    ...textRequest,
+    input: [{ type: 'text', text: 'look' }, part],
+  });
+
+  describe('caller headers', () => {
+    it('uses a caller Authorization header verbatim: no key lookup, no missing-key error, no duplicate', async () => {
+      process.env['OPENAI_API_KEY'] = 'sk-env';
+      const keyFn = vi.fn(() => 'sk-fn');
+      const fetch = fakeFetch({ json: okBody });
+      await createOpenAIProvider('oa', { apiKey: keyFn, headers: { Authorization: 'Bearer gw-token' } }).decide(
+        textRequest,
+        ctxFor(fetch),
+      );
+      expect(fetch.calls[0]!.headers['authorization']).toBe('Bearer gw-token');
+      expect(keyFn).not.toHaveBeenCalled();
+
+      delete process.env['OPENAI_API_KEY'];
+      await createOpenAIProvider('oa', { headers: { authorization: 'Bearer gw-token' } }).decide(textRequest, ctxFor(fetch));
+      expect(fetch.calls[1]!.headers['authorization']).toBe('Bearer gw-token');
+    });
+
+    it('caller headers in any case replace defaults instead of being comma-joined', async () => {
+      const fetch = fakeFetch({ json: okBody });
+      await createOpenAIProvider('oa', {
+        apiKey: 'k',
+        headers: { 'Content-Type': 'application/json; charset=utf-8', Accept: 'application/x-ndjson' },
+      }).decide(textRequest, ctxFor(fetch));
+      expect(fetch.calls[0]!.headers['content-type']).toBe('application/json; charset=utf-8');
+      expect(fetch.calls[0]!.headers['accept']).toBe('application/x-ndjson');
+    });
+  });
+
+  describe('media', () => {
+    it('parses data URLs case-insensitively', async () => {
+      const fetch = fakeFetch({ json: okBody });
+      await createOpenAIProvider('oa', { apiKey: 'k' }).decide(
+        imageRequest({ type: 'image', data: 'DATA:image/png;BASE64,aGVsbG8=' }),
+        ctxFor(fetch),
+      );
+      expect(fetch.calls[0]!.body.input[0].content[1]).toEqual({
+        type: 'input_image',
+        image_url: 'data:image/png;base64,aGVsbG8=',
+      });
+    });
+
+    it.each([
+      ['PNG', PNG, 'image/png'],
+      ['GIF', GIF, 'image/gif'],
+      ['WebP', WEBP, 'image/webp'],
+      ['JPEG (base64 string)', '/9j/4AAQSkZJRg==', 'image/jpeg'],
+    ] as const)('sniffs %s bytes when mimeType is missing', async (_name, data, mime) => {
+      const fetch = fakeFetch({ json: okBody });
+      await createOpenAIProvider('oa', { apiKey: 'k' }).decide(imageRequest({ type: 'image', data }), ctxFor(fetch));
+      expect(fetch.calls[0]!.body.input[0].content[1].image_url).toMatch(new RegExp(`^data:${mime};base64,`));
+    });
+
+    it('rejects inline bytes of an undetectable type instead of sending application/octet-stream', async () => {
+      const fetch = fakeFetch({ json: okBody });
+      const error = await rejection(
+        createOpenAIProvider('oa', { apiKey: 'k' }).decide(
+          imageRequest({ type: 'image', data: new Uint8Array([1, 2, 3, 4]) }),
+          ctxFor(fetch),
+        ),
+      );
+      expect(error).toMatchObject({ code: 'invalid_request', retryable: false });
+      expect(error.message).toContain('mimeType is required for inline media whose type cannot be detected');
+      expect(fetch.calls).toHaveLength(0);
+    });
+  });
+
+  describe('JSON serialisation failures', () => {
+    const circular: Record<string, unknown> = { a: 1 };
+    circular['self'] = circular;
+    it.each([
+      ['a BigInt in an input_json object', { n: 10n }],
+      ['a circular input_json object', circular],
+      ['a BigInt in JSON sent as text', [1n]],
+    ])('%s → non-retryable invalid_request without fetching', async (_name, data) => {
+      const fetch = fakeFetch({ json: okBody });
+      const error = await rejection(
+        createOpenAIProvider('oa', { apiKey: 'k' }).decide({ ...textRequest, input: [{ type: 'json', data }] }, ctxFor(fetch)),
+      );
+      expect(error).toMatchObject({ code: 'invalid_request', retryable: false });
+      expect(fetch.calls).toHaveLength(0);
+    });
+  });
+
+  describe("compat: 'vllm'", () => {
+    it('limits to text/json and 64 questions', () => {
+      const p = createOpenAIProvider('vllm', { compat: 'vllm', baseUrl: 'http://localhost:8000/v1' });
+      expect(p.limits(MODEL)).toMatchObject({ maxQuestions: 64, modalities: ['text', 'json'] });
+      expect(createOpenAIProvider('oa').limits(MODEL).maxQuestions).toBe(400);
+    });
+
+    it('sends JSON as input_text, never OpenAI-only fields, and does not read OPENAI_API_KEY', async () => {
+      process.env['OPENAI_API_KEY'] = 'sk-real';
+      const fetch = fakeFetch({ json: okBody });
+      const p = createOpenAIProvider('vllm', {
+        compat: 'vllm',
+        baseUrl: 'http://localhost:8000/v1',
+        safetyIdentifier: 'user_1',
+        promptCacheKey: 'cache',
+      });
+      await p.decide(
+        { ...textRequest, input: [{ type: 'text', text: 'Ticket' }, { type: 'json', data: { order_id: 'A-77' } }] },
+        ctxFor(fetch),
+      );
+      const call = fetch.calls[0]!;
+      expect(call.headers).not.toHaveProperty('authorization');
+      expect(call.body).toEqual({
+        model: MODEL,
+        input: [
+          {
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_text', text: 'Ticket' },
+              { type: 'input_text', text: '{"order_id":"A-77"}' },
+            ],
+          },
+        ],
+        questions: [{ type: 'predicate', name: 'damaged', instructions: 'Does the customer report a damaged item?' }],
+      });
+    });
+
+    it('rejects images without fetching', async () => {
+      const fetch = fakeFetch({ json: okBody });
+      const error = await rejection(
+        createOpenAIProvider('vllm', { compat: 'vllm' }).decide(
+          imageRequest({ type: 'image', data: PNG, mimeType: 'image/png' }),
+          ctxFor(fetch),
+        ),
+      );
+      expect(error.code).toBe('unsupported');
+      expect(fetch.calls).toHaveLength(0);
+    });
+  });
+
+  describe('decoding', () => {
+    const choiceRequest: PreparedRequest = {
+      input: [{ type: 'text', text: 'x' }],
+      questions: [['job', { type: 'choice', instructions: 'Job?', options: [{ value: 'constructor' }, { value: 'architect' }] }]],
+    };
+    const rubricRequest: PreparedRequest = {
+      input: [{ type: 'text', text: 'x' }],
+      questions: [['r', { type: 'boolean', instructions: 'r', trueDescription: 'yes' }]],
+    };
+    const decode = (request: PreparedRequest, answer: unknown) =>
+      createOpenAIProvider('oa', { apiKey: 'k' }).decide(request, ctxFor(fakeFetch({ json: { model: MODEL, answers: [answer] } })));
+
+    it.each([
+      [
+        'duplicate choice values',
+        choiceRequest,
+        { type: 'choice', name: 'job', probabilities: [{ value: 'architect', probability: 0.2 }, { value: 'architect', probability: 0.8 }] },
+      ],
+      [
+        'duplicate boolean choice values',
+        rubricRequest,
+        { type: 'choice', name: 'r', probabilities: [{ value: true, probability: 0.2 }, { value: true, probability: 0.9 }] },
+      ],
+      [
+        'a non-boolean value in a boolean choice',
+        rubricRequest,
+        { type: 'choice', name: 'r', probabilities: [{ value: 'yes', probability: 0.9 }, { value: false, probability: 0.1 }] },
+      ],
+      ['an unknown answer type', rubricRequest, { type: 'ranking', name: 'r' }],
+    ])('rejects %s as non-retryable invalid_response', async (_name, request, answer) => {
+      const error = await rejection(decode(request, answer));
+      expect(error).toMatchObject({ code: 'invalid_response', retryable: false });
+    });
+
+    it.each([
+      ['a non-JSON body', { text: '<html>bad gateway</html>' }],
+      ['a truncated JSON body', { text: '{"model":"gpt-6-luna","answers":[{"type":"pred' }],
+      ['an empty body', { text: '' }],
+    ])('marks %s as retryable invalid_response', async (_name, responder) => {
+      const error = await rejection(createOpenAIProvider('oa', { apiKey: 'k' }).decide(textRequest, ctxFor(fakeFetch(responder))));
+      expect(error).toMatchObject({ code: 'invalid_response', retryable: true });
+    });
+
+    it('an option named like an Object.prototype key that the server omitted reads as absent', async () => {
+      const res = await decode(choiceRequest, {
+        type: 'choice',
+        name: 'job',
+        choice: 'architect',
+        probabilities: [{ value: 'architect', probability: 1 }],
+      });
+      const answer = res.answers['job'] as { probabilities: Record<string, number> };
+      expect(Object.hasOwn(answer.probabilities, 'constructor')).toBe(false);
+      expect(answer.probabilities['constructor']).toBeUndefined();
+      expect(answer.probabilities['architect']).toBe(1);
+    });
+
+    it('reports no usage when the usage object has no known fields', async () => {
+      const res = await createOpenAIProvider('oa', { apiKey: 'k' }).decide(
+        textRequest,
+        ctxFor(fakeFetch({ json: { ...okBody, usage: { input_tokens_details: {} } } })),
+      );
+      expect(res.usage).toBeUndefined();
     });
   });
 });

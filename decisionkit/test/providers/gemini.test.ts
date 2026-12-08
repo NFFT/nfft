@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DecisionError } from '../../src/core/errors.js';
 import { createGeminiProvider } from '../../src/providers/gemini.js';
 import type { PreparedRequest, ProviderCallContext } from '../../src/providers/types.js';
@@ -152,17 +152,17 @@ describe('gemini provider: request', () => {
 });
 
 describe('gemini provider: credentials', () => {
-  it('falls back to GEMINI_API_KEY, then GOOGLE_API_KEY, resolved at call time', async () => {
+  it('falls back to GOOGLE_API_KEY, then GEMINI_API_KEY, resolved at call time', async () => {
     const fetch = fakeFetch(okSimple);
     const provider = createGeminiProvider('gemini');
 
-    process.env['GOOGLE_API_KEY'] = 'google-key';
-    await provider.decide(simple, ctx(fetch));
-    expect(fetch.calls[0]!.headers['x-goog-api-key']).toBe('google-key');
-
     process.env['GEMINI_API_KEY'] = 'gemini-key';
     await provider.decide(simple, ctx(fetch));
-    expect(fetch.calls[1]!.headers['x-goog-api-key']).toBe('gemini-key');
+    expect(fetch.calls[0]!.headers['x-goog-api-key']).toBe('gemini-key');
+
+    process.env['GOOGLE_API_KEY'] = 'google-key';
+    await provider.decide(simple, ctx(fetch));
+    expect(fetch.calls[1]!.headers['x-goog-api-key']).toBe('google-key');
   });
 
   it('prefers an explicit (function) key over the environment', async () => {
@@ -176,7 +176,7 @@ describe('gemini provider: credentials', () => {
     const fetch = fakeFetch(okSimple);
     const error = await failure(createGeminiProvider('gemini').decide(simple, ctx(fetch)));
     expect(error.code).toBe('authentication');
-    expect(error.message).toContain('GEMINI_API_KEY / GOOGLE_API_KEY');
+    expect(error.message).toContain('GOOGLE_API_KEY / GEMINI_API_KEY');
     expect(fetch.calls).toHaveLength(0);
   });
 });
@@ -352,5 +352,173 @@ describe('gemini provider: errors', () => {
     expect(error.code).toBe('authentication');
     expect(error.message).toContain('API key expired.');
     expect(error.providerCode).toBe('INVALID_ARGUMENT');
+  });
+});
+
+describe('gemini provider: review regressions', () => {
+  it('prefers GOOGLE_API_KEY over GEMINI_API_KEY (as @google/genai does)', async () => {
+    process.env['GEMINI_API_KEY'] = 'gemini-key';
+    process.env['GOOGLE_API_KEY'] = 'google-key';
+    const fetch = fakeFetch(okSimple);
+    await createGeminiProvider('gemini').decide(simple, ctx(fetch));
+    expect(fetch.calls[0]!.headers['x-goog-api-key']).toBe('google-key');
+  });
+
+  it('a caller x-goog-api-key header (any case) wins and skips key resolution', async () => {
+    process.env['GOOGLE_API_KEY'] = 'env-key';
+    const keyFn = vi.fn(() => 'fn-key');
+    const fetch = fakeFetch(okSimple);
+    await createGeminiProvider('gemini', { apiKey: keyFn, headers: { 'X-Goog-Api-Key': 'caller-key' } }).decide(
+      simple,
+      ctx(fetch),
+    );
+    expect(fetch.calls[0]!.headers['x-goog-api-key']).toBe('caller-key');
+    expect(keyFn).not.toHaveBeenCalled();
+  });
+
+  it('a caller Authorization header replaces the API key and needs no configured key', async () => {
+    const fetch = fakeFetch(okSimple);
+    await createGeminiProvider('gemini', { headers: { Authorization: 'Bearer oauth' } }).decide(simple, ctx(fetch));
+    expect(fetch.calls[0]!.headers['authorization']).toBe('Bearer oauth');
+    expect(fetch.calls[0]!.headers['x-goog-api-key']).toBeUndefined();
+  });
+
+  it('Vertex: a caller Authorization header is not overridden by the access token', async () => {
+    const tokenFn = vi.fn(() => 'tok');
+    const fetch = fakeFetch(okSimple);
+    await createGeminiProvider('vx', {
+      vertex: { project: 'p', accessToken: tokenFn },
+      headers: { authorization: 'Bearer mine' },
+    }).decide(simple, ctx(fetch));
+    expect(fetch.calls[0]!.headers['authorization']).toBe('Bearer mine');
+    expect(tokenFn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['us', 'https://aiplatform.us.rep.googleapis.com/v1beta1/projects/p/locations/us/decisions'],
+    ['eu', 'https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/p/locations/eu/decisions'],
+    ['global', 'https://aiplatform.googleapis.com/v1beta1/projects/p/locations/global/decisions'],
+    ['us-central1', 'https://us-central1-aiplatform.googleapis.com/v1beta1/projects/p/locations/us-central1/decisions'],
+  ])('Vertex location %s → %s', async (location, url) => {
+    const fetch = fakeFetch(okSimple);
+    await createGeminiProvider('vx', { vertex: { project: 'p', location, accessToken: 't' } }).decide(simple, ctx(fetch));
+    expect(fetch.calls[0]!.url).toBe(url);
+  });
+
+  it.each(['https://proxy.local/v1beta', 'https://proxy.local/v1beta/', 'https://proxy.local/gemini/v1beta//'])(
+    'does not append the API version twice (baseUrl %s)',
+    async (baseUrl) => {
+      const fetch = fakeFetch(okSimple);
+      await createGeminiProvider('g', { apiKey: 'k', baseUrl }).decide(simple, ctx(fetch));
+      expect(fetch.calls[0]!.url).toBe(`${baseUrl.replace(/\/+$/, '')}/decisions`);
+    },
+  );
+
+  it('parses data URLs case-insensitively and sniffs PNG bytes without a mimeType', async () => {
+    const fetch = fakeFetch(okSimple);
+    await createGeminiProvider('g', { apiKey: 'k' }).decide(
+      {
+        ...simple,
+        input: [
+          { type: 'image', data: 'data:image/jpeg;BASE64,/9j/4AAQ' },
+          { type: 'image', data: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+        ],
+      },
+      ctx(fetch),
+    );
+    expect(fetch.calls[0]!.body.input).toEqual([
+      { type: 'image', data: '/9j/4AAQ', mime_type: 'image/jpeg' },
+      { type: 'image', data: 'iVBORw0KGgo=', mime_type: 'image/png' },
+    ]);
+  });
+
+  it('rejects undetectable inline image bytes with the mimeType message', async () => {
+    const fetch = fakeFetch(okSimple);
+    const error = await failure(
+      createGeminiProvider('g', { apiKey: 'k' }).decide({ ...simple, input: [{ type: 'image', data: 'AAAA' }] }, ctx(fetch)),
+    );
+    expect(error).toMatchObject({ code: 'invalid_request', retryable: false });
+    expect(error.message).toContain('mimeType is required for inline media whose type cannot be detected');
+  });
+
+  it('a BigInt in a JSON part → non-retryable invalid_request without fetching', async () => {
+    const fetch = fakeFetch(okSimple);
+    const error = await failure(
+      createGeminiProvider('g', { apiKey: 'k' }).decide(
+        { ...simple, input: [{ type: 'text', text: 'x' }, { type: 'json', data: { id: 1n } }] },
+        ctx(fetch),
+      ),
+    );
+    expect(error).toMatchObject({ code: 'invalid_request', retryable: false });
+    expect(fetch.calls).toHaveLength(0);
+  });
+
+  const googleError = (message: string, status = 'INVALID_ARGUMENT', details: unknown[] = []) => ({
+    status: 400,
+    json: { error: { code: 400, message, status, details } },
+  });
+
+  it.each([
+    ['PROHIBITED_CONTENT in the message', googleError('Request blocked: PROHIBITED_CONTENT')],
+    ['block_reason in the message', googleError('Input was blocked, block_reason: SAFETY')],
+    ['BlockReason in the message', googleError('BlockReason.BLOCKLIST')],
+    [
+      'an ErrorInfo reason',
+      googleError('Request blocked.', 'INVALID_ARGUMENT', [
+        { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SAFETY' },
+      ]),
+    ],
+  ])('maps a 400 naming a safety block (%s) to non-retryable content_blocked', async (_name, responder) => {
+    const error = await failure(createGeminiProvider('g', { apiKey: 'k' }).decide(simple, ctx(fakeFetch(responder))));
+    expect(error).toMatchObject({ code: 'content_blocked', retryable: false, status: 400 });
+  });
+
+  it('does not treat unrelated 400s that merely contain "safety_" as blocks', async () => {
+    const error = await failure(
+      createGeminiProvider('g', { apiKey: 'k' }).decide(
+        simple,
+        ctx(fakeFetch(googleError('Unknown name "safety_settings": Cannot find field.'))),
+      ),
+    );
+    expect(error.code).toBe('invalid_request');
+  });
+
+  it('schema mismatches are non-retryable; unparseable bodies are retryable', async () => {
+    const run = (responder: Responder) =>
+      failure(createGeminiProvider('g', { apiKey: 'k' }).decide(simple, ctx(fakeFetch(responder))));
+    expect(await run({ json: { answers: { is_damaged: { type: 'box' } } } })).toMatchObject({
+      code: 'invalid_response',
+      retryable: false,
+    });
+    expect(await run({ json: { answers: {} } })).toMatchObject({ code: 'invalid_response', retryable: false });
+    expect(await run({ text: '{"answers": {"is_dam' })).toMatchObject({ code: 'invalid_response', retryable: true });
+  });
+
+  it('question ids and options named like Object.prototype keys are looked up as own properties', async () => {
+    const request: PreparedRequest = {
+      input: simple.input,
+      questions: [
+        ['job', { type: 'choice', instructions: 'Job?', options: [{ value: 'constructor' }, { value: 'architect' }] }],
+        ['constructor', { type: 'boolean', instructions: 'x' }],
+      ],
+    };
+    const ok = {
+      json: {
+        answers: {
+          job: { type: 'choice', choice: 'architect', probabilities: { architect: 1 } },
+          constructor: { type: 'noul', noul: 0.3 },
+        },
+      },
+    };
+    const res = await createGeminiProvider('g', { apiKey: 'k' }).decide(request, ctx(fakeFetch(ok)));
+    const job = res.answers['job'] as { probabilities: Record<string, number> };
+    expect(job.probabilities['constructor']).toBeUndefined();
+    expect(res.answers['constructor']).toEqual({ type: 'boolean', probability: 0.3 });
+
+    const missing = await failure(
+      createGeminiProvider('g', { apiKey: 'k' }).decide(request, ctx(fakeFetch({ json: { answers: { job: ok.json.answers.job } } }))),
+    );
+    expect(missing.code).toBe('invalid_response');
+    expect(missing.message).toContain('missing answer for question "constructor"');
   });
 });
