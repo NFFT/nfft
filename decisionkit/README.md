@@ -574,6 +574,9 @@ schemas, not against live accounts. Run `npm run test:live` with your keys once
 before relying on a provider: its questions have obvious answers, so it also
 catches a mapping that "works" but scrambles options.
 
+Design notes for maintainers are in [docs/DESIGN.md](docs/DESIGN.md); the
+protocol research behind each adapter is in [docs/protocols](docs/protocols/).
+
 Layout: `src/core` (errors, retry, circuit breaker, HTTP, events),
 `src/providers` (one file per wire protocol + presets), `src/client.ts`
 (router), `src/questions.ts` / `src/finalize.ts` (validation and answer

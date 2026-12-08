@@ -1,0 +1,87 @@
+# decisionkit design notes
+
+For maintainers. The README covers usage; this explains why the code is
+shaped the way it is.
+
+## Layers
+
+```
+DecisionClient (src/client.ts)          routing: route → targets, retries, circuits,
+  │                                      fallback, hedging, escalation, deadlines
+  ├─ prepareRequest (src/questions.ts)  validate + normalize questions/input,
+  │                                      expand multi → booleans, chunk by limits
+  ├─ DecisionProvider (src/providers/)  one adapter per wire protocol:
+  │     openai.ts / gemini.ts / systemone.ts (+ presets for Jev, gateways, local servers)
+  │     encode PreparedRequest → wire, decode wire → ProviderAnswer, map errors
+  └─ finalizeAnswers (src/finalize.ts)  provider-neutral answer semantics
+```
+
+Adapters know nothing about routing; the router knows nothing about wire
+formats. The contract between them is `src/providers/types.ts`:
+`PreparedRequest` in, `ProviderResponse` (raw probabilities per question id)
+out, `DecisionError` with a stable `code` on failure. Custom providers
+implement the same interface.
+
+## Answer semantics (one definition, applied after every adapter)
+
+- **Probabilities are the source of truth.** Adapters return distributions;
+  `finalize.ts` computes `value`/`choice`/`level` (argmax), `confidence`
+  (probability of the most likely outcome) and the expected `score`. The
+  provider's own "confidence" statistic differs per vendor, so it is kept as
+  `providerConfidence` and never used for decisions.
+- **No invented certainty.** An answer without a distribution is an
+  `invalid_response`, never a point mass. Escalation thresholds rely on this.
+- **Complete distributions.** Every requested option/level is present (missing
+  ones are 0); unknown options are dropped with a warning.
+- **Multi-select** is expanded into one boolean per option (`id[i]`) because no
+  wire protocol has it natively; the router keeps those booleans in one chunk.
+- **Booleans with rubrics** go to OpenAI as a typed true/false choice so the
+  descriptions are not lost (OpenAI predicates have no criteria).
+
+## Router: one race engine
+
+`execute()` launches route targets in order and waits on whichever settles
+first. Sequential fallback is `maxParallel = 1`; hedging raises it and adds a
+timer. Rules that keep the two modes consistent:
+
+- A target failure that may fall back launches the next target; one that may
+  not (`fallbackOn`) stops launching, but targets already running may still
+  answer — hedging never loses an answer the sequential call would return.
+- The first acceptable answer wins; the rest are cancelled and their
+  in-flight attempts recorded as `aborted` (cancellation never counts against
+  a circuit; probe permits are released).
+- Escalation keeps the uncertain answer as a fallback result and asks a later
+  target (a running hedge if there is one). Later failures, or the deadline,
+  return the kept answer; a caller abort does not.
+- Every attempt is raced against its timeout, so a provider that ignores
+  `AbortSignal` cannot stall a call. A retry backoff that would end after the
+  deadline is skipped so the fallback gets the remaining time.
+- `attempts` is the audit trail: every provider round-trip exactly once, with
+  its attempt number and chunk; skips have `attempt: 0, skipped: true`.
+
+## Errors
+
+Codes, not classes, carry meaning (`src/core/errors.ts`). `retryable` decides
+same-target retries; `fallbackOn` decides moving on; `countsAgainstCircuit`
+decides breaker accounting. Deterministic problems (schema mismatch, invalid
+request, configuration) are never retried on the same target.
+
+## Configuration philosophy
+
+Fail at configuration time when possible (unknown providers, targets without
+a model, duplicate targets, invalid policies, unknown names passed to
+`disable`), at request time before any network call otherwise (question
+validation, limits), and only then on the wire. Runtime reconfiguration
+replaces state atomically; in-flight calls keep the route they started with.
+
+## Testing strategy
+
+- Adapters: contract tests against an injected `fetch` with byte-level request
+  assertions and real vendor error bodies (test/providers).
+- Router: virtual time (`test/helpers/clock.ts`) so retries, timeouts, hedging
+  and deadlines are deterministic and fast.
+- End-to-end over real sockets (test/e2e) for what fakes cannot show: socket
+  hang-ups, refused connections, HTML proxy errors.
+- Mutation testing (Stryker, run ad hoc) was used to find untested behaviour.
+- `npm run test:pack` checks the published package; `npm run test:live`
+  checks real endpoints when keys are available.
