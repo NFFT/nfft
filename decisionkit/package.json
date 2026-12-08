@@ -44,7 +44,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "check": "npm run typecheck && npm test && npm run build",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:pack": "bash scripts/pack-smoke.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
