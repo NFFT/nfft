@@ -115,6 +115,7 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
         source: vertex.accessToken,
         envNames: [],
         required: true,
+        option: 'vertex.accessToken',
       });
     }
     return buildHeaders(ctx, {}, options.headers, {

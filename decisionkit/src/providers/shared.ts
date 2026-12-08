@@ -32,10 +32,15 @@ export async function resolveKey(source: KeySource | undefined, envNames: readon
   return undefined;
 }
 
-export function missingKeyError(provider: string, model: string, envNames: readonly string[]): DecisionError {
+export function missingKeyError(
+  provider: string,
+  model: string,
+  envNames: readonly string[],
+  option = 'apiKey',
+): DecisionError {
   return new DecisionError({
     code: 'authentication',
-    message: `No API key configured for provider "${provider}". Set \`apiKey\` in its config${
+    message: `No API key configured for provider "${provider}". Set \`${option}\` in its config${
       envNames.length ? ` or the ${envNames.join(' / ')} environment variable` : ''
     }.`,
     provider,
@@ -60,6 +65,8 @@ export interface AuthHeaderSpec {
   envNames: readonly string[];
   /** Raise the missing-key error when no credential is available. */
   required: boolean;
+  /** The config option the missing-key error tells the user to set. Default `apiKey`. */
+  option?: string;
 }
 
 /**
@@ -79,7 +86,7 @@ export async function buildHeaders(
   if (!authNames.some((n) => Object.hasOwn(callerHeaders, n))) {
     const key = await resolveKey(auth.source, auth.envNames);
     if (key !== undefined) headers[auth.header.toLowerCase()] = auth.format ? auth.format(key) : key;
-    else if (auth.required) throw missingKeyError(ctx.provider, ctx.model, auth.envNames);
+    else if (auth.required) throw missingKeyError(ctx.provider, ctx.model, auth.envNames, auth.option);
   }
   return Object.assign(headers, callerHeaders);
 }
@@ -269,7 +276,7 @@ export function errorFromResponse(
     ...(parsed.providerCode !== undefined && { providerCode: parsed.providerCode }),
     ...(retryAfterMs !== undefined && { retryAfterMs }),
     ...(requestId !== undefined && { requestId }),
-    ...(isQuotaError(res.status, parsed) && { code: 'quota_exceeded' as const }),
+    ...(isQuotaError(res.status, parsed, retryAfterMs) && { code: 'quota_exceeded' as const }),
   });
 }
 
@@ -279,8 +286,9 @@ export function errorFromResponse(
  * (Google's ordinary per-minute 429 also mentions "billing", so free-text
  * heuristics would misclassify it; a server-advised retry delay always wins.)
  */
-function isQuotaError(status: number, parsed: ParsedErrorBody): boolean {
-  if (status !== 429 || parsed.retryAfterMs !== undefined) return false;
+function isQuotaError(status: number, parsed: ParsedErrorBody, retryAfterMs: number | undefined): boolean {
+  // Retry advice from the header or the body (RetryInfo) means "slow down".
+  if (status !== 429 || retryAfterMs !== undefined) return false;
   const text = `${parsed.providerCode ?? ''} ${parsed.message ?? ''}`.toLowerCase();
   return text.includes('insufficient_quota');
 }

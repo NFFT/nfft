@@ -354,6 +354,12 @@ describe('errorFromResponse', () => {
     // Server retry advice in the body wins.
     const withRetry = { error: { ...quota.error, details: [{ '@type': 'google.rpc.RetryInfo', retryDelay: '5s' }] } };
     expect(errorFromResponse(res(429, withRetry), ctx)).toMatchObject({ code: 'rate_limited', retryable: true, retryAfterMs: 5000 });
+    // So does a Retry-After header (the same for every provider).
+    expect(errorFromResponse(res(429, quota, { 'retry-after': '20' }), ctx)).toMatchObject({
+      code: 'rate_limited',
+      retryable: true,
+      retryAfterMs: 20000,
+    });
     // Google's ordinary 429 wording mentions billing but is a rate limit.
     expect(
       errorFromResponse(res(429, { error: { code: 429, message: 'check your plan and billing details', status: 'RESOURCE_EXHAUSTED' } }), ctx)

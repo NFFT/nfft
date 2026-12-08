@@ -57,6 +57,9 @@ describe('gemini wire: request errors name the provider and model', () => {
       createGeminiProvider('vx', { vertex: { project: 'p', accessToken: '' } }).decide(boolRequest, ctx(fakeFetch({ json: okBool }))),
     );
     expect(vertex).toMatchObject({ code: 'authentication', provider: 'vx', model: MODEL });
+    // Vertex ignores apiKey: the message points at the option that is read.
+    expect(vertex.message).toContain('`vertex.accessToken`');
+    expect(error.message).toContain('`apiKey`');
   });
 
   it.each([
