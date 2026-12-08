@@ -26,8 +26,9 @@ export interface JsonPart {
 }
 
 /**
- * Binary media. Supply exactly one of `data` (base64 string or bytes) or `url`.
- * `mimeType` is required with `data`.
+ * Binary media. Supply exactly one of `data` (base64 string, data URL or bytes)
+ * or `url`. Give `mimeType` with `data`; it may be omitted for a data URL or a
+ * PNG, JPEG, GIF or WebP image (detected from its bytes).
  */
 export interface MediaPart {
   type: 'image' | 'audio' | 'video' | 'document';
@@ -52,8 +53,8 @@ export interface OptionSpec<V extends string = string> {
   description?: string;
 }
 
-export interface LevelSpec {
-  label: string;
+export interface LevelSpec<L extends string = string> {
+  label: L;
   description?: string;
 }
 
@@ -73,11 +74,11 @@ export interface ChoiceQuestion<V extends string = string> {
   options: readonly (V | OptionSpec<V>)[];
 }
 
-export interface ScoreQuestion {
+export interface ScoreQuestion<L extends string = string> {
   type: 'score';
   instructions: string;
   /** 2+ ordered levels, lowest first. Level index i is score value i. */
-  levels: readonly (string | LevelSpec)[];
+  levels: readonly (L | LevelSpec<L>)[];
 }
 
 export interface MultiQuestion<V extends string = string> {
@@ -121,14 +122,14 @@ export interface ChoiceAnswer<V extends string = string> {
   providerConfidence?: number;
 }
 
-export interface ScoreAnswer {
+export interface ScoreAnswer<L extends string = string> {
   type: 'score';
   /** Expected level index (probability-weighted, 0-based); may fall between levels. */
   score: number;
   /** Most probable level index (0-based). */
   level: number;
   /** Label of `level`. */
-  label: string;
+  label: L;
   /** Probability of `level`. */
   confidence: number;
   /** Probability per level index; length equals the number of levels. */
@@ -153,6 +154,7 @@ export interface RefusalAnswer {
 export type Answer = BooleanAnswer | ChoiceAnswer | ScoreAnswer | MultiAnswer;
 
 type OptionValue<O> = O extends OptionSpec<infer V> ? V : O extends string ? O : never;
+type LevelLabel<O> = O extends LevelSpec<infer L> ? L : O extends string ? O : never;
 
 /** Maps a question type to its answer type, preserving literal option values. */
 export type AnswerFor<Q> = Q extends ChoiceQuestion<infer _V>
@@ -165,8 +167,10 @@ export type AnswerFor<Q> = Q extends ChoiceQuestion<infer _V>
       : MultiAnswer
     : Q extends BooleanQuestion
       ? BooleanAnswer
-      : Q extends ScoreQuestion
-        ? ScoreAnswer
+      : Q extends ScoreQuestion<infer _L>
+        ? Q extends { levels: readonly (infer O)[] }
+          ? ScoreAnswer<LevelLabel<O> & string>
+          : ScoreAnswer
         : Answer;
 
 export type AnswersFor<Q extends QuestionSet> = { -readonly [K in keyof Q]: AnswerFor<Q[K]> };
@@ -199,6 +203,14 @@ export interface DecisionResult<Q extends QuestionSet = QuestionSet, A = Answers
   model: string;
   /** `"<provider>/<model>"` of the route target that succeeded. */
   target: string;
+  /** Position of `target` in the route (0 = primary). */
+  targetIndex: number;
+  /** Id of this call (`DecideOptions.requestId` or generated), as in hook events. */
+  requestId: string;
+  /** A second opinion was sought because an answer was too uncertain (see `escalate`). */
+  escalated: boolean;
+  /** Another target was started in parallel because one was slow (see `hedge`). */
+  hedged: boolean;
   usage: Usage;
   /** Every attempt made, including failed and skipped ones, in order. */
   attempts: import('./core/errors.js').AttemptRecord[];

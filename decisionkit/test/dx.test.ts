@@ -1,0 +1,216 @@
+/**
+ * Developer-experience contracts: mistakes fail early and point at the fix,
+ * results and hooks carry enough context for production use, and the testing
+ * helpers catch typos instead of silently answering with defaults.
+ */
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import { createDecisionClient, q, type DecisionHooks } from '../src/index.js';
+import { answer, createMockProvider, respondWith } from '../src/testing.js';
+import { ManualClock } from './helpers/clock.js';
+
+const questions = {
+  damaged: q.boolean('Is the item damaged?'),
+  team: q.choice('Which team?', ['billing', 'shipping', 'tech']),
+  urgency: q.score('How urgent?', ['can wait', 'this week', 'today']),
+  topics: q.multi('Topics?', ['refund', 'delivery', 'invoice']),
+};
+const request = { input: 'The parcel arrived crushed; I want a refund today.', questions };
+
+describe('respondWith: typed mock answers', () => {
+  it('maps answers keyed like the questions, including multi options by value', async () => {
+    const provider = createMockProvider({
+      respond: respondWith(questions, {
+        damaged: 0.1,
+        team: { shipping: 0.7, billing: 0.3 },
+        urgency: [0.1, 0.1, 0.8],
+        topics: { refund: 0.9, invoice: 0.6 },
+      }),
+    });
+    const { answers } = await createDecisionClient({ providers: { provider } }).decide(request);
+
+    expect(answers.damaged).toMatchObject({ probability: 0.1, value: false });
+    expect(answers.team).toMatchObject({ choice: 'shipping', probabilities: { billing: 0.3, shipping: 0.7, tech: 0 } });
+    expect(answers.urgency).toMatchObject({ level: 2, label: 'today' });
+    expect(answers.topics).toEqual({ type: 'multi', selected: ['refund', 'invoice'], probabilities: { refund: 0.9, delivery: 0, invoice: 0.6 } });
+  });
+
+  it('rejects unknown question ids, unknown options and wrong level counts up front', () => {
+    expect(() => respondWith(questions, { dmaged: 0.1 } as never)).toThrow(/unknown question id "dmaged"/);
+    expect(() => respondWith(questions, { team: { shiping: 0.9 } as never })).toThrow(/"team" has no option "shiping"/);
+    expect(() => respondWith(questions, { topics: { refnd: 0.9 } as never })).toThrow(/no option "refnd"/);
+    expect(() => respondWith(questions, { urgency: [0.5, 0.5] })).toThrow(/3 levels, got 2/);
+  });
+
+  it('is checked by the compiler', () => {
+    // @ts-expect-error misspelled question id
+    expect(() => respondWith(questions, { dmaged: 0.1 })).toThrow();
+    // @ts-expect-error misspelled option
+    expect(() => respondWith(questions, { team: { shiping: 0.9 } })).toThrow();
+    // @ts-expect-error a boolean takes a probability
+    expect(() => respondWith(questions, { damaged: { yes: 1 } })).not.toThrow(/never/);
+  });
+
+  it('accepts raw answers, e.g. a refusal of a multi question', async () => {
+    const provider = createMockProvider({ respond: respondWith(questions, { topics: answer.refusal('policy') }) });
+    const result = await createDecisionClient({ providers: { provider }, allowRefusals: true }).decide(request);
+    expect(result.answers.topics).toEqual({ type: 'refusal', reason: 'policy' });
+  });
+});
+
+describe('answer typing', () => {
+  it('types score labels as the level literals', async () => {
+    const provider = createMockProvider();
+    const { answers } = await createDecisionClient({ providers: { provider } }).decide(request);
+    expectTypeOf(answers.urgency.label).toEqualTypeOf<'can wait' | 'this week' | 'today'>();
+    const described = q.score('?', [{ label: 'low', description: 'fine' }, 'high']);
+    const r = await createDecisionClient({ providers: { provider } }).decide({ input: 'x', questions: { s: described } });
+    expectTypeOf(r.answers.s.label).toEqualTypeOf<'low' | 'high'>();
+  });
+});
+
+describe('call context on results and hooks', () => {
+  it('passes the caller requestId and metadata to every event and returns it on the result', async () => {
+    const primary = createMockProvider({ failures: ['authentication'] });
+    const backup = createMockProvider();
+    const seen: Array<[string, unknown, unknown]> = [];
+    const record = (name: string) => (e: { requestId: string; metadata?: unknown }) => seen.push([name, e.requestId, e.metadata]);
+    const hooks: DecisionHooks = {
+      onAttempt: record('attempt'),
+      onAttemptFailed: record('failed'),
+      onFallback: record('fallback'),
+      onSuccess: record('success'),
+    };
+    const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'], hooks });
+
+    const result = await client.decide(request, { requestId: 'ticket-42', metadata: { tenant: 'acme' } });
+
+    expect(result).toMatchObject({ requestId: 'ticket-42', targetIndex: 1, escalated: false, hedged: false });
+    expect(seen.map((s) => s[0])).toEqual(['attempt', 'failed', 'fallback', 'attempt', 'success']);
+    expect(new Set(seen.map((s) => JSON.stringify(s.slice(1))))).toEqual(new Set([JSON.stringify(['ticket-42', { tenant: 'acme' }])]));
+  });
+
+  it('generates distinct request ids and flags escalation and hedging on the result', async () => {
+    const clock = new ManualClock();
+    const unsure = createMockProvider({ respond: () => ({ damaged: answer.boolean(0.55) }) });
+    const sure = createMockProvider({ respond: () => ({ damaged: answer.boolean(0.99) }) });
+    const client = createDecisionClient({
+      providers: { unsure, sure },
+      route: ['unsure', 'sure'],
+      clock,
+      escalate: { minConfidence: 0.9 },
+    });
+    const one = { input: 'x', questions: { damaged: q.boolean('?') } };
+
+    const a = await client.decide(one);
+    const b = await client.decide(one, { escalate: false });
+
+    expect(a).toMatchObject({ target: 'sure/mock-model', targetIndex: 1, escalated: true, hedged: false });
+    expect(b).toMatchObject({ target: 'unsure/mock-model', targetIndex: 0, escalated: false });
+    expect(a.requestId).not.toBe(b.requestId);
+  });
+
+  it('reports hook exceptions to onHookError without affecting the call', async () => {
+    const errors: string[] = [];
+    const client = createDecisionClient({
+      providers: { p: createMockProvider() },
+      hooks: {
+        onSuccess: () => {
+          throw new Error('metrics backend down');
+        },
+      },
+      onHookError: (error, hook) => {
+        errors.push(`${hook}: ${(error as Error).message}`);
+        throw new Error('and the handler fails too');
+      },
+    });
+    expect((await client.decide(request)).provider).toBe('p');
+    expect(errors).toEqual(['onSuccess: metrics backend down']);
+  });
+});
+
+describe('status() shows the effective settings', () => {
+  it('reflects configure() and summarizes functions', () => {
+    const client = createDecisionClient({ providers: { p: createMockProvider() }, escalate: () => false });
+    client.configure({ attemptTimeoutMs: 1234, hedge: { afterMs: 300 }, retry: { maxRetries: 1 } });
+    const { settings } = client.status();
+    expect(settings).toMatchObject({
+      attemptTimeoutMs: 1234,
+      timeoutMs: 60_000,
+      hedge: { afterMs: 300 },
+      escalate: 'custom',
+      fallbackOn: 'custom',
+      allowRefusals: false,
+      retry: { maxRetries: 1, initialDelayMs: 250 },
+    });
+    settings.retry.maxRetries = 99; // a copy
+    expect(client.status().settings.retry.maxRetries).toBe(1);
+  });
+});
+
+describe('mistakes fail early, with a pointer to the fix', () => {
+  const two = () => createDecisionClient({ providers: { gemini: createMockProvider(), jev: createMockProvider() }, route: ['gemini', 'jev'], routes: { cheap: ['jev'] } });
+
+  it('disable/enable reject unknown providers (a typo is not a kill switch)', () => {
+    const client = two();
+    expect(() => client.disable('gemni')).toThrow(/unknown provider "gemni" \(known: gemini, jev\)/);
+    expect(() => client.enable('gemni')).toThrow(/unknown provider "gemni"/);
+    client.disable(' jev/some-model ');
+    expect(client.status().disabled).toEqual(['jev/some-model']);
+    client.enable('jev/some-model');
+    expect(client.status().disabled).toEqual([]);
+  });
+
+  it('a mistyped route name is reported as such', async () => {
+    const error = await two().decide(request, { route: 'chep' }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'configuration' });
+    expect((error as Error).message).toBe('unknown route or provider "chep" (routes: cheap; providers: gemini, jev)');
+  });
+
+  it('configure() refuses settings it cannot change, even from untyped code', () => {
+    const client = two();
+    expect(() => client.configure({ allowRefusals: true } as never)).toThrow(/fixed at construction/);
+    expect(() => client.configure({ route: ['jev'] } as never)).toThrow(/use the dedicated method/);
+  });
+
+  it('rejects an unknown jitter mode', () => {
+    expect(() => createDecisionClient({ providers: { p: createMockProvider() }, retry: { jitter: 'Full' as never } })).toThrow(
+      /retry.jitter must be 'full', 'equal' or 'none', got "Full"/,
+    );
+  });
+
+  it('updateProvider with a different type replaces the config instead of merging foreign options', () => {
+    const client = createDecisionClient({ providers: { main: { type: 'openai', apiKey: 'k', organization: 'org' } }, route: ['main'] });
+    client.updateProvider('main', { type: 'gemini', apiKey: 'g' });
+    expect(client.getProvider('main')?.protocol).toBe('gemini');
+    expect(client.status().route).toEqual(['main/gemini-decision-1']);
+  });
+
+  it('updateProvider that would leave a route without a model changes nothing', () => {
+    const client = createDecisionClient({ providers: { local: { type: 'ollama', defaultModel: 'nimble' } }, route: ['local'] });
+    expect(() => client.updateProvider('local', { type: 'llamacpp' })).toThrow(/target "local" has no model/);
+    expect(client.status().route).toEqual(['local/nimble']);
+  });
+
+  it("an OpenAI-compatible vLLM endpoint needs a model (OpenAI's default would 404)", () => {
+    const vllm = { type: 'openai', compat: 'vllm', baseUrl: 'http://localhost:8000/v1' } as const;
+    expect(() => createDecisionClient({ providers: { vllm }, route: ['vllm'] })).toThrow(/target "vllm" has no model/);
+    expect(createDecisionClient({ providers: { vllm }, route: ['vllm/qwen3-decide'] }).status().route).toEqual(['vllm/qwen3-decide']);
+  });
+});
+
+describe('AllTargetsFailedError points at the real failure', () => {
+  it('lastError prefers a provider failure over a later skip; hasCode searches every attempt', async () => {
+    const a = createMockProvider({ failures: ['content_blocked'] });
+    const b = createMockProvider({ failures: ['server'] });
+    const client = createDecisionClient({ providers: { a, b }, route: ['a', 'b'], retry: { maxRetries: 0 } });
+    client.disable('b');
+    const error = (await client.decide(request).catch((e: unknown) => e)) as import('../src/index.js').AllTargetsFailedError;
+
+    expect(error.code).toBe('all_targets_failed');
+    expect(error.attempts.map((x) => x.error?.code)).toEqual(['content_blocked', 'configuration']);
+    expect(error.lastError?.code).toBe('content_blocked');
+    expect(error.cause).toBe(error.lastError);
+    expect(error.hasCode('content_blocked')).toBe(true);
+    expect(error.hasCode('authentication')).toBe(false);
+  });
+});

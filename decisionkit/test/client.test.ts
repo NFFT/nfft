@@ -623,13 +623,13 @@ describe('validation and configuration errors', () => {
     expect((await client.decide(ask)).provider).toBe('a');
   });
 
-  it('a target without a model and no provider default is skipped with a clear reason', async () => {
+  it('a target without a model and no provider default is rejected when the route is configured', () => {
     const noDefault = { ...createMockProvider(), defaultModel: undefined } as DecisionProvider;
     const b = createMockProvider();
-    const { client } = setup({ noDefault, b });
-    const result = await client.decide(ask);
-    expect(result.provider).toBe('b');
-    expect(result.attempts[0]?.error?.message).toMatch(/no model given/);
+    expect(() => setup({ noDefault, b })).toThrow(/target "noDefault" has no model/);
+    const { client } = setup({ noDefault, b }, { route: ['noDefault/m1', 'b'] });
+    expect(() => client.setPrimary('noDefault')).toThrow(/has no model/);
+    expect(client.status().route).toEqual(['noDefault/m1', 'b/mock-model']);
   });
 });
 

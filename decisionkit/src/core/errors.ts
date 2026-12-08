@@ -148,7 +148,7 @@ export class AllTargetsFailedError extends DecisionError {
   override readonly name: string = 'AllTargetsFailedError';
 
   constructor(attempts: readonly AttemptRecord[], message?: string) {
-    const last = [...attempts].reverse().find((a) => a.error)?.error;
+    const last = mostRelevant(attempts);
     super({
       code: 'all_targets_failed',
       message:
@@ -162,10 +162,24 @@ export class AllTargetsFailedError extends DecisionError {
     this.attempts = attempts;
   }
 
-  /** The error from the most recent attempt (usually the most relevant). */
+  /**
+   * The error of the most recent attempt that reached a provider (skips for
+   * disabled targets or open circuits only when nothing was tried). Check
+   * its `code` for e.g. `content_blocked` or `authentication`.
+   */
   get lastError(): DecisionError | undefined {
-    return [...this.attempts].reverse().find((a) => a.error)?.error;
+    return mostRelevant(this.attempts);
   }
+
+  /** Whether any attempt failed with `code`. */
+  hasCode(code: DecisionErrorCode): boolean {
+    return this.attempts.some((a) => a.error?.code === code);
+  }
+}
+
+function mostRelevant(attempts: readonly AttemptRecord[]): DecisionError | undefined {
+  const failed = [...attempts].reverse().filter((a) => a.error);
+  return (failed.find((a) => !a.skipped) ?? failed[0])?.error;
 }
 
 export function isDecisionError(value: unknown): value is DecisionError {

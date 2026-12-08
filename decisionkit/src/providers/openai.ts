@@ -103,7 +103,8 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
   return {
     name,
     protocol: 'openai',
-    defaultModel: options.defaultModel ?? DEFAULT_MODEL,
+    // A vLLM / LM Studio server will not serve OpenAI's model: name one.
+    defaultModel: options.defaultModel ?? (compat === 'openai' ? DEFAULT_MODEL : undefined),
     limits: () => limits,
 
     async decide(request: PreparedRequest, ctx: ProviderCallContext): Promise<ProviderResponse> {

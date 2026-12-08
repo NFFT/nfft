@@ -45,7 +45,7 @@ export const q = {
     return { type: 'choice', instructions, options };
   },
 
-  score(instructions: string, levels: readonly (string | LevelSpec)[]): ScoreQuestion {
+  score<const L extends string>(instructions: string, levels: readonly (L | LevelSpec<L>)[]): ScoreQuestion<L> {
     return { type: 'score', instructions, levels };
   },
 

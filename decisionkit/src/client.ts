@@ -7,7 +7,7 @@ import {
   type AttemptRecord,
   type DecisionErrorCode,
 } from './core/errors.js';
-import { emit, type DecisionHooks, type TargetInfo } from './core/events.js';
+import { emit, type CallContext, type DecisionHooks, type HookErrorHandler, type TargetInfo } from './core/events.js';
 import type { FetchLike } from './core/http.js';
 import { resolveRetryPolicy, retryDelay, type RetryPolicy } from './core/retry.js';
 import { abortReason, makeTimeoutError, systemClock, type Clock, type RandomSource } from './core/runtime.js';
@@ -107,6 +107,8 @@ export interface DecisionClientConfig<Refusals extends boolean = false> {
   allowRefusals?: Refusals;
   maxConcurrentChunks?: number;
   hooks?: DecisionHooks | readonly DecisionHooks[];
+  /** Receives exceptions thrown by hooks (which never break a request). Default: ignored. */
+  onHookError?: HookErrorHandler;
   /** Custom fetch (proxies, instrumentation, tests). Defaults to `globalThis.fetch`. */
   fetch?: FetchLike;
   /** Time source (tests). */
@@ -125,6 +127,10 @@ export interface DecideOptions {
   escalate?: EscalationPolicy | false;
   hedge?: HedgePolicy | false;
   allowRefusals?: boolean;
+  /** Id for this call, passed to every hook event and returned on the result. Default: generated. */
+  requestId?: string;
+  /** Free-form context (tenant, trace id, ...) passed to every hook event of this call. */
+  metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface TargetStatus {
@@ -136,6 +142,18 @@ export interface TargetStatus {
 }
 
 export interface ClientStatus {
+  /** The policies in effect (after `configure()`). `escalate` / `fallbackOn` functions show as `'custom'`. */
+  settings: {
+    timeoutMs: number | undefined;
+    attemptTimeoutMs: number;
+    retry: RetryPolicy;
+    circuitBreaker: CircuitBreakerPolicy;
+    fallbackOn: readonly DecisionErrorCode[] | 'custom';
+    escalate: { minConfidence: number; questions?: readonly string[] } | 'custom' | undefined;
+    hedge: HedgePolicy | undefined;
+    allowRefusals: boolean;
+    maxConcurrentChunks: number;
+  };
   routeName: string | undefined;
   route: string[];
   routes: Record<string, string[]>;
@@ -172,6 +190,7 @@ export class DecisionClient<Refusals extends boolean = false> {
   private readonly fetchImpl: FetchLike;
   private readonly clock: Clock;
   private readonly random: RandomSource;
+  private readonly onHookError: HookErrorHandler | undefined;
 
   /**
    * `allowRefusals: true` in the config makes refusals part of every
@@ -181,6 +200,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     if (typeof config !== 'object' || config === null) throw configError('config must be an object');
     this.clock = config.clock ?? systemClock;
     this.random = config.random ?? Math.random;
+    this.onHookError = config.onHookError;
     const f = config.fetch ?? (globalThis.fetch as FetchLike | undefined);
     if (!f) throw configError('no fetch implementation available; pass `fetch` in the config');
     this.fetchImpl = config.fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -321,7 +341,9 @@ export class DecisionClient<Refusals extends boolean = false> {
    * Updates a provider. With a config object the change is shallow-merged into
    * the existing config (e.g. `{ apiKey: newKey }` to rotate a key) and the
    * provider is rebuilt; with a `DecisionProvider` instance it is replaced.
-   * Circuit breakers of the provider are reset.
+   * Circuit breakers of the provider are reset. A `type` different from the
+   * current one replaces the config instead. Throws (and changes nothing) if
+   * a route would be left with a target that has no model.
    */
   updateProvider(name: string, update: Partial<ProviderConfig> | DecisionProvider): this {
     const current = this.providerConfigs.get(name);
@@ -329,8 +351,20 @@ export class DecisionClient<Refusals extends boolean = false> {
     let next: ProviderConfig | DecisionProvider;
     if (isDecisionProvider(update)) next = update;
     else if (isDecisionProvider(current)) throw configError(`provider "${name}" is a custom instance; pass a new instance`);
+    // A different `type` is a different protocol: its options replace the old ones instead of merging.
+    else if (update.type !== undefined && update.type !== current.type) next = update as ProviderConfig;
     else next = { ...current, ...update } as ProviderConfig;
+    const previous = this.providers.get(name)!;
     this.installProvider(name, next);
+    try {
+      // Routes must still resolve (e.g. a target relying on the old default model).
+      this.checkRoute(this.activeTargets());
+      for (const targets of this.routes.values()) this.checkRoute(targets);
+    } catch (error) {
+      this.providers.set(name, previous);
+      this.providerConfigs.set(name, current);
+      throw error;
+    }
     this.resetCircuits(name);
     return this;
   }
@@ -363,19 +397,43 @@ export class DecisionClient<Refusals extends boolean = false> {
     return this;
   }
 
-  /** Temporarily skips a provider (`"jev"`) or one target (`"jev/jev-1.14.0"`). */
+  /**
+   * Temporarily skips a provider (`"jev"`) or one target (`"jev/jev-1.14.0"`).
+   * Throws for an unknown provider, so a typo cannot pass for a kill switch.
+   */
   disable(providerOrTarget: string): this {
-    this.disabled.add(providerOrTarget.trim());
+    this.disabled.add(this.checkDisableName(providerOrTarget));
     return this;
   }
 
+  /** Undoes `disable`. */
   enable(providerOrTarget: string): this {
-    this.disabled.delete(providerOrTarget.trim());
+    const name = providerOrTarget.trim();
+    if (!this.disabled.has(name)) this.checkDisableName(name);
+    this.disabled.delete(name);
     return this;
+  }
+
+  private checkDisableName(providerOrTarget: string): string {
+    const name = providerOrTarget.trim();
+    const provider = name.split('/')[0]!;
+    if (!this.providers.has(provider)) {
+      throw configError(`unknown provider "${provider}" (known: ${[...this.providers.keys()].join(', ')})`);
+    }
+    return name;
   }
 
   /** Adjusts policies at runtime; omitted fields keep their current value. */
   configure(patch: ConfigPatch): this {
+    for (const key of ['allowRefusals', 'providers', 'route', 'routes', 'hooks', 'fetch', 'clock']) {
+      if (key in patch) {
+        throw configError(
+          key === 'allowRefusals'
+            ? 'allowRefusals is fixed at construction (it determines the answer types); pass it per call instead'
+            : `configure() cannot change \`${key}\`; use the dedicated method (setRoute, addProvider, on, ...)`,
+        );
+      }
+    }
     const next: DecisionClientSettings = { ...this.settings };
     if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
     if (patch.circuitBreaker) next.circuitBreaker = { ...this.settings.circuitBreaker, ...stripUndefined(patch.circuitBreaker) };
@@ -416,7 +474,19 @@ export class DecisionClient<Refusals extends boolean = false> {
     const active = this.activeTargets();
     const targets = new Map<string, ResolvedTarget>();
     for (const t of [...active, ...[...this.routes.values()].flat()]) targets.set(this.label(t), t);
+    const st = this.settings;
     return {
+      settings: {
+        timeoutMs: st.timeoutMs,
+        attemptTimeoutMs: st.attemptTimeoutMs,
+        retry: { ...st.retry },
+        circuitBreaker: { ...st.circuitBreaker },
+        fallbackOn: typeof st.fallbackOn === 'function' ? 'custom' : [...st.fallbackOn],
+        escalate: typeof st.escalate === 'function' ? 'custom' : st.escalate && { ...st.escalate },
+        hedge: st.hedge && { ...st.hedge },
+        allowRefusals: st.allowRefusals,
+        maxConcurrentChunks: st.maxConcurrentChunks,
+      },
       routeName: this.active.kind === 'named' ? this.active.name : undefined,
       route: describe(active),
       routes: Object.fromEntries([...this.routes].map(([n, t]) => [n, describe(t)])),
@@ -456,6 +526,9 @@ export class DecisionClient<Refusals extends boolean = false> {
       if (!this.providers.has(t.provider)) {
         throw configError(`route references unknown provider "${t.provider}" (known: ${[...this.providers.keys()].join(', ')})`);
       }
+      if (this.resolveModel(t) === undefined) {
+        throw configError(`target "${t.provider}" has no model: name one ("${t.provider}/<model>") or set the provider's defaultModel`);
+      }
       const label = this.label(t);
       if (seen.has(label)) throw configError(`route lists ${label} twice`);
       seen.add(label);
@@ -485,7 +558,16 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   private resolveRouteOption(route: RouteSpec | undefined): ResolvedTarget[] {
     if (route === undefined) return this.activeTargets();
-    if (typeof route === 'string' && this.routes.has(route.trim())) return this.routes.get(route.trim())!;
+    if (typeof route === 'string') {
+      const name = route.trim();
+      if (this.routes.has(name)) return this.routes.get(name)!;
+      // A bare word that is neither a route nor a provider is most likely a mistyped route name.
+      if (/^[^\s,/]+$/.test(name) && !this.providers.has(name)) {
+        throw configError(
+          `unknown route or provider "${name}" (routes: ${[...this.routes.keys()].join(', ') || 'none'}; providers: ${[...this.providers.keys()].join(', ')})`,
+        );
+      }
+    }
     return this.checkRoute(parseRoute(route));
   }
 
@@ -520,13 +602,14 @@ export class DecisionClient<Refusals extends boolean = false> {
     options: DecideOptions,
   ): Promise<DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>> {
     const started = this.clock.now();
-    const requestId = `dk_${(++requestCounter).toString(36)}_${Math.floor(this.random() * 1e9).toString(36)}`;
+    const requestId = options.requestId ?? `dk_${(++requestCounter).toString(36)}_${Math.floor(this.random() * 1e9).toString(36)}`;
+    const call: CallContext = { requestId, ...(options.metadata && { metadata: options.metadata }) };
     const settings = this.settings;
     const attempts: AttemptRecord[] = [];
 
     const fail = (error: DecisionError): never => {
       error.attempts = [...attempts];
-      emit(this.hooks, 'onFailure', { requestId, error, totalDurationMs: this.clock.now() - started });
+      this.notify(call, 'onFailure', { requestId, error, totalDurationMs: this.clock.now() - started });
       throw error;
     };
 
@@ -598,6 +681,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         maxConcurrentChunks: settings.maxConcurrentChunks,
         deadlineAt,
         inflight,
+        call,
       })
         // runTarget is not supposed to throw; if it does (a bug, or a custom
         // provider misbehaving in an unguarded spot) treat it as a target failure.
@@ -625,8 +709,16 @@ export class DecisionClient<Refusals extends boolean = false> {
 
     const finish = (result: UntypedDecisionResult, index: number, attempt: number, durationMs: number): UntypedDecisionResult => {
       cancelRunning(`${result.target} answered first`);
-      const final = { ...result, attempts: [...attempts], durationMs: this.clock.now() - started };
-      emit(this.hooks, 'onSuccess', {
+      const final: UntypedDecisionResult = {
+        ...result,
+        targetIndex: index,
+        requestId,
+        escalated: escalated !== undefined,
+        hedged,
+        attempts: [...attempts],
+        durationMs: this.clock.now() - started,
+      };
+      this.notify(call, 'onSuccess', {
         requestId,
         target: info(final),
         attempt,
@@ -646,6 +738,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     // A target failed with an error that must not fall back: launch nothing
     // more, but let targets already running (hedges) still answer.
     let terminal: DecisionError | undefined;
+    let hedged = false;
 
     try {
       launch();
@@ -678,7 +771,8 @@ export class DecisionClient<Refusals extends boolean = false> {
           const to = this.nextEnabled(targets, nextIndex);
           if (!to) continue;
           const from = [...running.keys()].map((i) => this.info(targets[i]!));
-          emit(this.hooks, 'onHedge', { requestId, from, to: this.info(to) });
+          this.notify(call, 'onHedge', { requestId, from, to: this.info(to) });
+          hedged = true;
           // Disabled targets in between are launched too: they are skipped
           // (and recorded) like in a sequential call, and hand over at once.
           launch();
@@ -698,7 +792,7 @@ export class DecisionClient<Refusals extends boolean = false> {
             // hedge), or from the next one, started now.
             const launchNow = later === undefined && next !== undefined && running.size < maxParallel;
             const to = later !== undefined ? targets[later] : launchNow ? next : undefined;
-            emit(this.hooks, 'onEscalate', { requestId, from: info(result), ...(to && { to: this.info(to) }) });
+            this.notify(call, 'onEscalate', { requestId, from: info(result), ...(to && { to: this.info(to) }) });
             if (!escalated || index > escalated.index) escalated = { index, result };
             if (launchNow) launch();
             continue;
@@ -722,7 +816,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         if (running.size < maxParallel) {
           const next = this.nextEnabled(targets, nextIndex);
           if (next && !outcome.skipped) {
-            emit(this.hooks, 'onFallback', { requestId, from: this.info(targets[index]!), to: this.info(next), error });
+            this.notify(call, 'onFallback', { requestId, from: this.info(targets[index]!), to: this.info(next), error });
           }
           launch();
         }
@@ -734,6 +828,12 @@ export class DecisionClient<Refusals extends boolean = false> {
       cancelDeadline();
       callSignal.dispose();
     }
+  }
+
+  /** Emits a hook event, adding the call's metadata. */
+  private notify<K extends keyof DecisionHooks>(call: CallContext, name: K, event: Parameters<NonNullable<DecisionHooks[K]>>[0]): void {
+    if (call.metadata) (event as CallContext).metadata = call.metadata;
+    emit(this.hooks, name, event, this.onHookError);
   }
 
   private nextEnabled(targets: ResolvedTarget[], from: number): ResolvedTarget | undefined {
@@ -765,7 +865,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     const skip = (code: DecisionErrorCode, message: string): TargetOutcome => {
       const error = new DecisionError({ code, message, provider: target.provider, ...(model !== undefined && { model }), retryable: false });
       attempts.push({ target: label, provider: target.provider, model: model ?? '', attempt: 0, durationMs: 0, error, skipped: true });
-      emit(this.hooks, 'onTargetSkipped', { requestId, target: targetInfo, targetIndex: index, reason: error });
+      this.notify(run.call, 'onTargetSkipped', { requestId, target: targetInfo, targetIndex: index, reason: error });
       return { ok: false, skipped: true, error };
     };
 
@@ -827,6 +927,10 @@ export class DecisionClient<Refusals extends boolean = false> {
           provider: target.provider,
           model: merged.model ?? model,
           target: label,
+          targetIndex: index,
+          requestId,
+          escalated: false,
+          hedged: false,
           usage: merged.usage,
           attempts,
           durationMs: 0,
@@ -869,7 +973,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       const stop = run.interrupted();
       if (stop) throw stop;
       if (signal.aborted) throw signal.reason;
-      emit(this.hooks, 'onAttempt', { requestId: run.requestId, target, attempt, targetIndex: run.index });
+      this.notify(run.call, 'onAttempt', { requestId: run.requestId, target, attempt, targetIndex: run.index });
 
       const attemptAbort = new AbortController();
       const cancelTimer = this.clock.setTimer(
@@ -951,7 +1055,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       let delay = retryDelay(run.retry, error, attempt - 1, this.random);
       // Sleeping past the overall deadline would forfeit the fallbacks.
       if (delay !== undefined && run.deadlineAt !== undefined && this.clock.now() + delay >= run.deadlineAt) delay = undefined;
-      emit(this.hooks, 'onAttemptFailed', {
+      this.notify(run.call, 'onAttemptFailed', {
         requestId: run.requestId,
         target,
         attempt,
@@ -996,6 +1100,7 @@ interface TargetRun {
   /** Clock time of the overall deadline, if any. */
   deadlineAt: number | undefined;
   inflight: Map<AttemptRecord, number>;
+  call: CallContext;
 }
 
 /**
@@ -1005,7 +1110,7 @@ interface TargetRun {
 export type ConfigPatch = {
   [K in keyof Omit<
     DecisionClientConfig,
-    'providers' | 'route' | 'routes' | 'defaultRoute' | 'hooks' | 'fetch' | 'clock' | 'random' | 'allowRefusals'
+    'providers' | 'route' | 'routes' | 'defaultRoute' | 'hooks' | 'onHookError' | 'fetch' | 'clock' | 'random' | 'allowRefusals'
   >]?:
     | DecisionClientConfig[K]
     | undefined;
@@ -1196,6 +1301,7 @@ function validateRetry(r: RetryPolicy): void {
     if (typeof r[key] !== 'number' || Number.isNaN(r[key]) || r[key] < 0) throw configError(`retry.${key} must be a non-negative number`);
   }
   if (!(r.multiplier >= 1)) throw configError('retry.multiplier must be >= 1');
+  if (!['full', 'equal', 'none'].includes(r.jitter)) throw configError(`retry.jitter must be 'full', 'equal' or 'none', got ${JSON.stringify(r.jitter)}`);
 }
 
 function validateHedge(h: HedgePolicy): void {

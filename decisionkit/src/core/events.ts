@@ -8,8 +8,15 @@ export interface TargetInfo {
   model: string;
 }
 
-export interface AttemptEvent {
+/** Fields every event carries. */
+export interface CallContext {
+  /** Id of the `decide()` call: yours (`DecideOptions.requestId`) or generated. */
   requestId: string;
+  /** `DecideOptions.metadata` of the call, if given (tenant, trace id, ...). */
+  metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface AttemptEvent extends CallContext {
   target: TargetInfo;
   /** 1-based attempt counter for this target. */
   attempt: number;
@@ -24,37 +31,40 @@ export interface AttemptFailedEvent extends AttemptEvent {
   retryInMs?: number;
 }
 
-export interface TargetSkippedEvent {
-  requestId: string;
+export interface TargetSkippedEvent extends CallContext {
   target: TargetInfo;
   targetIndex: number;
+  /**
+   * Why: code `configuration` (disabled, unknown provider, no model),
+   * `unsupported` (input exceeds the target's limits) or `circuit_open`.
+   */
   reason: DecisionError;
 }
 
-export interface FallbackEvent {
-  requestId: string;
+export interface FallbackEvent extends CallContext {
   from: TargetInfo;
   to: TargetInfo;
   error: DecisionError;
 }
 
-export interface EscalationEvent {
-  requestId: string;
+export interface EscalationEvent extends CallContext {
   from: TargetInfo;
-  /** The next target that will be asked, if any remain. */
+  /**
+   * The target that gives the second opinion: the next one in the route, or a
+   * hedge target already running. Absent when none is left to ask (the
+   * escalated answer is then returned).
+   */
   to?: TargetInfo;
 }
 
-export interface HedgeEvent {
-  requestId: string;
+export interface HedgeEvent extends CallContext {
   /** Targets still running without an answer. */
   from: TargetInfo[];
   /** The target started in parallel. */
   to: TargetInfo;
 }
 
-export interface SuccessEvent {
-  requestId: string;
+export interface SuccessEvent extends CallContext {
   target: TargetInfo;
   attempt: number;
   targetIndex: number;
@@ -62,15 +72,14 @@ export interface SuccessEvent {
   totalDurationMs: number;
 }
 
-export interface FailureEvent {
-  requestId: string;
+export interface FailureEvent extends CallContext {
   error: DecisionError;
   totalDurationMs: number;
 }
 
 /**
  * Observability hooks. Hooks are called synchronously; exceptions thrown by a
- * hook are swallowed so instrumentation can never break a request.
+ * hook never break a request (they go to the client's `onHookError`, if set).
  */
 export interface DecisionHooks {
   onAttempt?(event: AttemptEvent): void;
@@ -85,18 +94,26 @@ export interface DecisionHooks {
   onFailure?(event: FailureEvent): void;
 }
 
+export type HookErrorHandler = (error: unknown, hook: keyof DecisionHooks) => void;
+
 export function emit<K extends keyof DecisionHooks>(
   hooks: readonly DecisionHooks[],
   name: K,
   event: Parameters<NonNullable<DecisionHooks[K]>>[0],
+  onError?: HookErrorHandler,
 ): void {
   for (const h of hooks) {
     const fn = h[name] as ((e: typeof event) => void) | undefined;
     if (!fn) continue;
     try {
       fn.call(h, event);
-    } catch {
+    } catch (error) {
       // Instrumentation must never break the request path.
+      try {
+        onError?.(error, name);
+      } catch {
+        // not even the error handler
+      }
     }
   }
 }

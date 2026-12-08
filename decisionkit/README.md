@@ -31,6 +31,7 @@ const decisions = createDecisionClient({
   route: ['gemini', 'jev/jev-1.14.0', 'local'],          // primary first, then fallbacks
 });
 
+// Tip: `satisfies QuestionSet` (not `: QuestionSet`) keeps the literal option types.
 const { answers, target } = await decisions.decide({
   input: 'My order arrived with a cracked screen. I need a replacement before Friday!',
   questions: {
@@ -84,6 +85,8 @@ cd ../your-app && npm install ../decisionkit       # or: pnpm add file:../decisi
 
 3. Or copy `src/` into your project: the sources are plain TypeScript (strict,
    ESM, `.js` import suffixes for NodeNext/Bundler resolution), no build step.
+   They use `fetch`/`AbortSignal` types, so your tsconfig needs `"lib": [..., "DOM"]`
+   or `"types": ["node"]`.
 
 Two entry points: `decisionkit` and `decisionkit/testing` (mock provider).
 
@@ -251,7 +254,7 @@ createDecisionClient({
   circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 30000 },
   attemptTimeoutMs: 15000,   // per HTTP attempt (Infinity: none)
   timeoutMs: 60000,          // whole call, across retries and fallbacks (Infinity: none)
-  fallbackOn: ['rate_limited', 'overloaded', 'server', 'timeout', 'network', 'authentication'],
+  fallbackOn: undefined,     // default: every error except a caller abort; or a list of codes / (error) => boolean
   maxConcurrentChunks: 4,
   hedge: undefined,          // e.g. { afterMs: 800 }, see below
   allowRefusals: false,
@@ -374,6 +377,14 @@ Every failure is a `DecisionError` with a stable `code`:
 | `configuration` | Bad client config | — |
 | `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
 
+With the default `fallbackOn` every failure moves on to the next target, so
+when nothing answers `decide()` throws an `AllTargetsFailedError` (code
+`all_targets_failed`) — even for a one-target route — and the individual
+codes are on its `attempts` / `lastError`. A `DecisionError` with another code
+is thrown directly only for invalid requests and configuration (before any
+call), caller aborts, the overall `timeoutMs`, and errors your `fallbackOn`
+excludes.
+
 Errors also carry `status`, `provider`, `model`, `requestId`, `providerCode`,
 `retryAfterMs`, the raw `body`, and — when thrown by `decide()` — the full
 `attempts` trail (`JSON.stringify(error)` includes a flat copy for logs):
@@ -385,6 +396,9 @@ try {
   await decisions.decide(request);
 } catch (error) {
   if (error instanceof AllTargetsFailedError) {
+    // Every target failed. lastError is the most recent real failure:
+    if (error.lastError?.code === 'content_blocked') { /* … */ }
+    if (error.hasCode('authentication')) alertOps('a provider key is invalid');
     for (const a of error.attempts) console.warn(a.target, a.attempt, a.error?.code, a.error?.message);
   } else if (error instanceof DecisionError && error.code === 'aborted') {
     // caller cancelled
@@ -413,7 +427,23 @@ const off = decisions.on({
 
 Hooks run synchronously and their exceptions are swallowed. Every result also
 carries `attempts`, `durationMs`, `usage` (summed across chunks), provider
-`requestIds`, `warnings` (lossy conversions) and the `raw` response bodies.
+`requestIds`, `warnings` (lossy conversions) and the `raw` response bodies,
+plus `targetIndex` (0 = primary answered), `escalated`, `hedged` and the
+call's `requestId`.
+
+Pass `requestId` and `metadata` per call to correlate events with your logs
+and traces; both appear on every hook event:
+
+```ts
+await decisions.decide(request, { requestId: ticket.id, metadata: { tenant, traceId } });
+```
+
+Hook exceptions never break a request; pass `onHookError: (error, hook) => …`
+in the config to see them. Event payloads: `target`/`from`/`to` are
+`{ label, provider, model }` objects (in `result.attempts` the `target` is the
+label string); `onTargetSkipped`'s `reason` is a `DecisionError` (`configuration`
+for a disabled target, `unsupported` for limits, `circuit_open`);
+`onEscalate`'s `to` is absent when no target is left to ask.
 
 ---
 
@@ -432,6 +462,36 @@ const client = createDecisionClient({ providers: { primary, backup }, route: ['p
 const { answers, provider } = await client.decide({ input: 'WIN A PRIZE', questions: { spam: q.boolean('Spam?') } });
 // provider === 'backup'; primary.calls has the three attempts
 ```
+
+Prefer `respondWith` to script answers: it is keyed like your questions, so a
+misspelled question id or option value is a compile error (and throws at
+runtime), and it takes multi-select answers per option:
+
+```ts
+import { q, type QuestionSet } from 'decisionkit';
+import { createMockProvider, respondWith } from 'decisionkit/testing';
+
+const questions = {
+  damaged: q.boolean('Is the item damaged?'),
+  team: q.choice('Which team?', ['billing', 'shipping']),
+  urgency: q.score('How urgent?', ['low', 'high']),
+  topics: q.multi('Topics?', ['refund', 'delivery']),
+} satisfies QuestionSet;
+
+createMockProvider({
+  respond: respondWith(questions, {
+    damaged: 0.9,                         // P(true)
+    team: { shipping: 0.8, billing: 0.2 }, // per option
+    urgency: [0.3, 0.7],                   // per level
+    topics: { refund: 0.9 },               // per option; missing ones are 0
+  }),
+  failures: ['rate_limited'],              // thrown first, one per call
+  latencyMs: 20,                           // real timers, abortable
+});
+```
+
+Questions you leave out get deterministic defaults (booleans 0.8, the first
+option, the highest level).
 
 You can also inject `fetch` (any WHATWG-compatible implementation), a `clock`
 and a `random` source into the client for fully deterministic tests.

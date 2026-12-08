@@ -12,6 +12,8 @@
  */
 import { DecisionError, type DecisionErrorCode } from './core/errors.js';
 import { abortReason } from './core/runtime.js';
+import { prepareRequest } from './questions.js';
+import type { QuestionSet } from './types.js';
 import type {
   DecisionProvider,
   PreparedRequest,
@@ -38,6 +40,75 @@ export const answer = {
   score: (probabilities: number[]): ProviderAnswer => ({ type: 'score', probabilities }),
   refusal: (reason?: string): ProviderAnswer => (reason ? { type: 'refusal', reason } : { type: 'refusal' }),
 };
+
+type OptionValueOf<O> = O extends { value: infer V } ? V : O extends string ? O : never;
+
+/** What `respondWith` accepts for one question, typed by the question. */
+export type MockAnswerFor<Q> = Q extends { type: 'boolean' }
+  ? number | ProviderAnswer
+  : Q extends { type: 'choice' | 'multi'; options: readonly (infer O)[] }
+    ? Partial<Record<OptionValueOf<O> & string, number>> | ProviderAnswer
+    : Q extends { type: 'score' }
+      ? readonly number[] | ProviderAnswer
+      : ProviderAnswer;
+
+/**
+ * Builds a mock `respond` from answers keyed like your questions, so ids and
+ * option values are checked by the compiler (and at runtime): a boolean takes
+ * P(true), a choice or multi a probability per option, a score a probability
+ * per level; any of them may also be a raw `answer.*` (e.g. a refusal).
+ * Questions left out get the mock's defaults.
+ *
+ * @example
+ * const questions = { spam: q.boolean('Spam?'), topics: q.multi('Topics?', ['refund', 'delivery']) };
+ * const provider = createMockProvider({ respond: respondWith(questions, { spam: 0.1, topics: { refund: 0.9 } }) });
+ */
+export function respondWith<const Q extends QuestionSet>(
+  questions: Q,
+  answers: { [K in keyof Q]?: MockAnswerFor<Q[K]> },
+): (request: PreparedRequest) => Record<string, ProviderAnswer> {
+  const { plan } = prepareRequest('mock', questions);
+  const byId = new Map(plan.map((p) => [p.id, p]));
+  const out: Record<string, ProviderAnswer> = {};
+  for (const [id, value] of Object.entries(answers as Record<string, unknown>)) {
+    const item = byId.get(id);
+    if (!item) throw new Error(`respondWith: unknown question id "${id}" (questions: ${[...byId.keys()].join(', ')})`);
+    if (value === undefined) continue;
+    const raw = isProviderAnswer(value) ? value : undefined;
+    if (item.type === 'multi') {
+      const values = item.parts.map(([, v]) => v);
+      if (!raw) checkKeys(id, value as Record<string, number>, values);
+      item.parts.forEach(([subId, v]) => {
+        out[subId] = raw ?? answer.boolean((value as Record<string, number>)[v] ?? 0);
+      });
+    } else if (raw) {
+      out[id] = raw;
+    } else if (item.type === 'boolean') {
+      out[id] = answer.boolean(value as number);
+    } else if (item.question.type === 'choice') {
+      checkKeys(id, value as Record<string, number>, item.question.options.map((o) => o.value));
+      out[id] = answer.choice({ ...(value as Record<string, number>) });
+    } else if (item.question.type === 'score') {
+      const p = value as readonly number[];
+      if (p.length !== item.question.levels.length) {
+        throw new Error(`respondWith: "${id}" has ${item.question.levels.length} levels, got ${p.length} probabilities`);
+      }
+      out[id] = answer.score([...p]);
+    }
+  }
+  return () => ({ ...out });
+}
+
+function isProviderAnswer(value: unknown): value is ProviderAnswer {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { type?: unknown }).type === 'string';
+}
+
+function checkKeys(id: string, given: Record<string, number>, known: readonly string[]): void {
+  const unknown = Object.keys(given).filter((k) => !known.includes(k));
+  if (unknown.length) {
+    throw new Error(`respondWith: "${id}" has no option ${unknown.map((u) => JSON.stringify(u)).join(', ')} (options: ${known.join(', ')})`);
+  }
+}
 
 export interface MockCall {
   request: PreparedRequest;
