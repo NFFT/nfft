@@ -4,7 +4,7 @@
  * helpers catch typos instead of silently answering with defaults.
  */
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { createDecisionClient, q, type DecisionHooks } from '../src/index.js';
+import { AllTargetsFailedError, DecisionError, createDecisionClient, q, type DecisionHooks } from '../src/index.js';
 import { answer, createMockProvider, respondWith } from '../src/testing.js';
 import { ManualClock } from './helpers/clock.js';
 
@@ -138,7 +138,7 @@ describe('status() shows the effective settings', () => {
       timeoutMs: 60_000,
       hedge: { afterMs: 300 },
       escalate: 'custom',
-      fallbackOn: 'custom',
+      fallbackOn: 'default',
       allowRefusals: false,
       retry: { maxRetries: 1, initialDelayMs: 250 },
     });
@@ -212,5 +212,79 @@ describe('AllTargetsFailedError points at the real failure', () => {
     expect(error.cause).toBe(error.lastError);
     expect(error.hasCode('content_blocked')).toBe(true);
     expect(error.hasCode('authentication')).toBe(false);
+  });
+});
+
+describe('review regressions: runtime control', () => {
+  it('a single provider without a default model fails at construction, not on the first key rotation', () => {
+    expect(() => createDecisionClient({ providers: { local: { type: 'ollama' } } })).toThrow(
+      /provider "local" has no default model.*"local\/<model>"/,
+    );
+    const client = createDecisionClient({ providers: { local: { type: 'ollama' } }, route: 'local/llama3' });
+    expect(() => client.updateProvider('local', { apiKey: 'k2' })).not.toThrow();
+    expect(() => client.setFallbacks([])).not.toThrow();
+    expect(client.status().route).toEqual(['local/llama3']);
+  });
+
+  it('disable() normalizes a target like routes do, so it really switches the target off', async () => {
+    const p = createMockProvider({ name: 'p', defaultModel: 'm0' });
+    const client = createDecisionClient({ providers: { p }, route: ['p/m1', 'p/m2'], retry: { maxRetries: 0 } });
+    client.disable(' p / m1 ');
+    expect(client.status().disabled).toEqual(['p/m1']);
+    expect(client.status().targets.find((t) => t.label === 'p/m1')?.enabled).toBe(false);
+    expect((await client.decide(request)).model).toBe('m2');
+    client.enable('p/m1 ');
+    expect((await client.decide(request)).model).toBe('m1');
+    expect(() => client.disable('p /m1')).not.toThrow(); // same spelling a route accepts
+    client.enable('p/m1');
+    client.disable('p/'); // a bare provider
+    expect(client.status().disabled).toEqual(['p']);
+  });
+
+  it('configure() refuses every construction-only key instead of ignoring it', () => {
+    const client = createDecisionClient({ providers: { p: createMockProvider() } });
+    for (const key of ['defaultRoute', 'random', 'onHookError']) {
+      expect(() => client.configure({ [key]: () => 0 } as never), key).toThrow(new RegExp(`cannot change \`${key}\``));
+    }
+  });
+
+  it('status() reports a fallbackOn function as custom and the built-in policy as default', () => {
+    const client = createDecisionClient({ providers: { p: createMockProvider() }, fallbackOn: () => true });
+    expect(client.status().settings.fallbackOn).toBe('custom');
+    client.configure({ fallbackOn: ['timeout'] });
+    expect(client.status().settings.fallbackOn).toEqual(['timeout']);
+  });
+
+  it('status() hands out a copy of the escalation question list', () => {
+    const client = createDecisionClient({ providers: { p: createMockProvider() }, escalate: { minConfidence: 0.8, questions: ['spam'] } });
+    const escalate = client.status().settings.escalate as unknown as { questions: string[] };
+    escalate.questions.push('other');
+    expect(client.status().settings.escalate).toEqual({ minConfidence: 0.8, questions: ['spam'] });
+  });
+
+  it('decide() with null options (from JS) behaves like no options', async () => {
+    const client = createDecisionClient({ providers: { p: createMockProvider({ name: 'p' }) } });
+    expect((await client.decide(request, null as never)).provider).toBe('p');
+  });
+
+  it('lastError points at the failing chunk, not at the sibling chunk it cancelled', async () => {
+    const p = createMockProvider({
+      name: 'p',
+      limits: { maxQuestions: 1 },
+      respond: (req, ctx) => {
+        if (req.questions[0]![0] === 'a') throw new DecisionError({ code: 'authentication', message: 'bad key' });
+        return new Promise((_, reject) => ctx.signal.addEventListener('abort', () => reject(ctx.signal.reason)));
+      },
+    });
+    const client = createDecisionClient({ providers: { p }, retry: { maxRetries: 0 } });
+    const error: AllTargetsFailedError = await client
+      .decide({ input: 'x', questions: { a: q.boolean('A?'), b: q.boolean('B?') } })
+      .then(
+        () => expect.unreachable(),
+        (e: unknown) => e as AllTargetsFailedError,
+      );
+    expect(error.attempts.map((a) => a.error?.code).sort()).toEqual(['aborted', 'authentication']);
+    expect(error.lastError?.code).toBe('authentication');
+    expect((error.cause as DecisionError).code).toBe('authentication');
   });
 });

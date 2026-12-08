@@ -15,7 +15,7 @@ import { finalizeAnswers } from './finalize.js';
 import { createProvider, isDecisionProvider, type ProviderConfig } from './providers/index.js';
 import type { DecisionProvider, PreparedRequest, ProviderAnswer, ProviderResponse } from './providers/types.js';
 import { checkLimits, chunkQuestions, prepareRequest, type Prepared } from './questions.js';
-import { configError, formatTarget, parseRoute, type ResolvedTarget, type RouteSpec, type TargetSpec } from './routing.js';
+import { configError, formatTarget, parseRoute, parseTarget, type ResolvedTarget, type RouteSpec, type TargetSpec } from './routing.js';
 import type {
   Answer,
   AnswerFor,
@@ -142,13 +142,13 @@ export interface TargetStatus {
 }
 
 export interface ClientStatus {
-  /** The policies in effect (after `configure()`). `escalate` / `fallbackOn` functions show as `'custom'`. */
+  /** The policies in effect (after `configure()`). `escalate` / `fallbackOn` functions show as `'custom'`, the built-in fallback policy as `'default'`. */
   settings: {
     timeoutMs: number | undefined;
     attemptTimeoutMs: number;
     retry: RetryPolicy;
     circuitBreaker: CircuitBreakerPolicy;
-    fallbackOn: readonly DecisionErrorCode[] | 'custom';
+    fallbackOn: readonly DecisionErrorCode[] | 'default' | 'custom';
     escalate: { minConfidence: number; questions?: readonly string[] } | 'custom' | undefined;
     hedge: HedgePolicy | undefined;
     allowRefusals: boolean;
@@ -172,6 +172,15 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_ATTEMPT_TIMEOUT_MS = 15_000;
 
 let requestCounter = 0;
+
+/** Falls back on every error except a caller abort. */
+const defaultFallbackOn: FallbackPolicy = (error) => error.code !== 'aborted';
+
+/** `" p / m "` → `"p/m"`, `"p/"` → `"p"`, matching how routes parse targets. */
+function normalizeDisableName(providerOrTarget: string): string {
+  const { provider, model } = parseTarget(providerOrTarget);
+  return formatTarget({ provider, model });
+}
 
 /**
  * Routes decision requests across providers with retries, circuit breaking,
@@ -210,7 +219,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       circuitBreaker: { ...DEFAULT_CIRCUIT_POLICY, ...stripUndefined(config.circuitBreaker) },
       timeoutMs: 'timeoutMs' in config ? config.timeoutMs : DEFAULT_TIMEOUT_MS,
       attemptTimeoutMs: config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
-      fallbackOn: config.fallbackOn ?? ((error) => error.code !== 'aborted'),
+      fallbackOn: config.fallbackOn ?? defaultFallbackOn,
       escalate: config.escalate,
       hedge: config.hedge,
       allowRefusals: config.allowRefusals ?? false,
@@ -231,7 +240,13 @@ export class DecisionClient<Refusals extends boolean = false> {
       if (!this.routes.has(config.defaultRoute)) throw configError(`defaultRoute "${config.defaultRoute}" is not defined in routes`);
       this.active = { kind: 'named', name: config.defaultRoute };
     } else if (Object.keys(config.providers).length === 1) {
-      this.active = { kind: 'inline', targets: [{ provider: Object.keys(config.providers)[0]!, model: undefined }] };
+      const provider = Object.keys(config.providers)[0]!;
+      if (this.providers.get(provider)!.defaultModel === undefined) {
+        throw configError(
+          `provider "${provider}" has no default model: set its \`defaultModel\` or a \`route\` such as "${provider}/<model>"`,
+        );
+      }
+      this.active = { kind: 'inline', targets: [{ provider, model: undefined }] };
     } else {
       throw configError('a `route` (or `defaultRoute`) is required when more than one provider is configured');
     }
@@ -408,14 +423,14 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Undoes `disable`. */
   enable(providerOrTarget: string): this {
-    const name = providerOrTarget.trim();
+    const name = normalizeDisableName(providerOrTarget);
     if (!this.disabled.has(name)) this.checkDisableName(name);
     this.disabled.delete(name);
     return this;
   }
 
   private checkDisableName(providerOrTarget: string): string {
-    const name = providerOrTarget.trim();
+    const name = normalizeDisableName(providerOrTarget);
     const provider = name.split('/')[0]!;
     if (!this.providers.has(provider)) {
       throw configError(`unknown provider "${provider}" (known: ${[...this.providers.keys()].join(', ')})`);
@@ -425,7 +440,7 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Adjusts policies at runtime; omitted fields keep their current value. */
   configure(patch: ConfigPatch): this {
-    for (const key of ['allowRefusals', 'providers', 'route', 'routes', 'hooks', 'fetch', 'clock']) {
+    for (const key of ['allowRefusals', 'providers', 'route', 'routes', 'defaultRoute', 'hooks', 'onHookError', 'fetch', 'clock', 'random']) {
       if (key in patch) {
         throw configError(
           key === 'allowRefusals'
@@ -481,8 +496,11 @@ export class DecisionClient<Refusals extends boolean = false> {
         attemptTimeoutMs: st.attemptTimeoutMs,
         retry: { ...st.retry },
         circuitBreaker: { ...st.circuitBreaker },
-        fallbackOn: typeof st.fallbackOn === 'function' ? 'custom' : [...st.fallbackOn],
-        escalate: typeof st.escalate === 'function' ? 'custom' : st.escalate && { ...st.escalate },
+        fallbackOn: st.fallbackOn === defaultFallbackOn ? 'default' : typeof st.fallbackOn === 'function' ? 'custom' : [...st.fallbackOn],
+        escalate:
+          typeof st.escalate === 'function'
+            ? 'custom'
+            : st.escalate && { ...st.escalate, ...(st.escalate.questions && { questions: [...st.escalate.questions] }) },
         hedge: st.hedge && { ...st.hedge },
         allowRefusals: st.allowRefusals,
         maxConcurrentChunks: st.maxConcurrentChunks,
@@ -601,6 +619,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     questions: QuestionSet,
     options: DecideOptions,
   ): Promise<DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>> {
+    options ??= {};
     const started = this.clock.now();
     const requestId = options.requestId ?? `dk_${(++requestCounter).toString(36)}_${Math.floor(this.random() * 1e9).toString(36)}`;
     const call: CallContext = { requestId, ...(options.metadata && { metadata: options.metadata }) };
@@ -785,13 +804,17 @@ export class DecisionClient<Refusals extends boolean = false> {
         if (outcome.ok) {
           const result = { ...outcome.result, attempts, durationMs: this.clock.now() - started };
           const next = this.nextEnabled(targets, nextIndex);
-          const later = [...running.keys()].filter((i) => i > index).sort((x, y) => x - y)[0];
-          if (escalate && !terminal && (next || later !== undefined) && shouldEscalate(escalate, result)) {
+          const others = [...running.keys()].sort((x, y) => x - y);
+          if (escalate && !terminal && (next || others.length > 0) && shouldEscalate(escalate, result)) {
             for (const a of attempts) if (a.target === result.target && !a.error) a.escalated = true;
             // The second opinion comes from a later target already running (a
-            // hedge), or from the next one, started now.
+            // hedge), or from the next one, started now if a slot is free. An
+            // earlier target still running (a slow primary) is waited for too:
+            // a sequential call would have returned its answer.
+            const later = others.find((i) => i > index);
             const launchNow = later === undefined && next !== undefined && running.size < maxParallel;
-            const to = later !== undefined ? targets[later] : launchNow ? next : undefined;
+            const toIndex = later ?? (launchNow ? undefined : others[0]);
+            const to = toIndex !== undefined ? targets[toIndex] : launchNow ? next : undefined;
             this.notify(call, 'onEscalate', { requestId, from: info(result), ...(to && { to: this.info(to) }) });
             if (!escalated || index > escalated.index) escalated = { index, result };
             if (launchNow) launch();

@@ -229,6 +229,10 @@ route: ['gemini', { provider: 'jev', model: 'jev-1.14.0', attemptTimeoutMs: 3000
 route: process.env.DECISION_ROUTE ?? 'gemini, jev/jev-1.14.0, local/nimble'
 ```
 
+A target without a model uses its provider's default model; a target with
+neither is rejected when the route is set. With a single provider that has a
+default model, `route` may be omitted.
+
 For each target, in order:
 
 1. **Skip** it if it is disabled, its circuit is open, or it cannot serve the
@@ -284,7 +288,8 @@ hedging. `maxParallel` (default 2) caps the targets in flight. An error that
 must not fall back (see `fallbackOn`) stops further launches, but a target
 that is already running may still answer, so hedging never loses an answer
 the sequential call would have returned. With escalation, a hedge target that
-is already running gives the second opinion. Hedging costs
+is already running gives the second opinion, and an unsure hedge answer does
+not beat a primary that is still running: the primary is waited for. Hedging costs
 extra calls, so set `afterMs` around your primary's p95 latency.
 
 ```ts
@@ -331,7 +336,7 @@ decisions.setRoute('openai, local');             // replace everything
 decisions.defineRoute('night', ['local']);
 decisions.useRoute('night');                     // switch to a named route
 
-decisions.disable('gemini');                     // skip a provider (or 'gemini/<model>')
+decisions.disable('gemini');                     // skip a provider (or 'gemini/<model>'); throws for an unknown provider
 decisions.enable('gemini');
 
 decisions.addProvider('backup', { type: 'openrouter' });
@@ -396,7 +401,8 @@ try {
   await decisions.decide(request);
 } catch (error) {
   if (error instanceof AllTargetsFailedError) {
-    // Every target failed. lastError is the most recent real failure:
+    // Every target failed. lastError is the most recent real failure
+    // (not a skip, and not a cancellation caused by another failure):
     if (error.lastError?.code === 'content_blocked') { /* … */ }
     if (error.hasCode('authentication')) alertOps('a provider key is invalid');
     for (const a of error.attempts) console.warn(a.target, a.attempt, a.error?.code, a.error?.message);

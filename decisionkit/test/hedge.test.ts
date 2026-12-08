@@ -327,3 +327,39 @@ describe('hedging edge cases', () => {
     ]);
   });
 });
+
+describe('hedging with escalation keeps the sequential answer', () => {
+  it('an uncertain hedge answer waits for the slower primary instead of cancelling it', async () => {
+    const a = controllable('a', 0.97);
+    const b = controllable('b', 0.55);
+    const { client, clock } = setup({ a: a.provider, b: b.provider }, { escalate: { minConfidence: 0.8 } });
+
+    const pending = client.decide(request);
+    await clock.advance(100); // b is hedged
+    b.pending[0]!.resolve(); // uncertain: not good enough to beat a
+    await flushMicrotasks();
+    expect(a.pending[0]!.aborted).toBe(false);
+
+    a.pending[0]!.resolve();
+    const result = await pending;
+    expect(result.provider).toBe('a');
+    expect(result.answers.spam.confidence).toBeCloseTo(0.97);
+    expect(result.hedged).toBe(true);
+  });
+
+  it('returns the hedge answer as escalated when the primary then fails', async () => {
+    const a = controllable('a', 0.97);
+    const b = controllable('b', 0.55);
+    const { client, clock } = setup({ a: a.provider, b: b.provider }, { escalate: { minConfidence: 0.8 } });
+
+    const pending = client.decide(request);
+    await clock.advance(100);
+    b.pending[0]!.resolve();
+    await flushMicrotasks();
+    a.pending[0]!.reject(new DecisionError({ code: 'server', message: 'boom', retryable: true }));
+
+    const result = await pending;
+    expect(result.provider).toBe('b');
+    expect(result.escalated).toBe(true);
+  });
+});

@@ -177,9 +177,14 @@ export class AllTargetsFailedError extends DecisionError {
   }
 }
 
+/** The latest real failure: not a skip, and not a cancellation caused by another failure. */
 function mostRelevant(attempts: readonly AttemptRecord[]): DecisionError | undefined {
   const failed = [...attempts].reverse().filter((a) => a.error);
-  return (failed.find((a) => !a.skipped) ?? failed[0])?.error;
+  return (
+    failed.find((a) => !a.skipped && a.error!.code !== 'aborted') ??
+    failed.find((a) => !a.skipped) ??
+    failed[0]
+  )?.error;
 }
 
 export function isDecisionError(value: unknown): value is DecisionError {
