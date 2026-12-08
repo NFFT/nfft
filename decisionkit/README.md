@@ -365,18 +365,18 @@ Every failure is a `DecisionError` with a stable `code`:
 | `rate_limited` | 429; `retryAfterMs` when the server said | yes |
 | `quota_exceeded` | Out of credit (`insufficient_quota`, 402) | no |
 | `overloaded` / `server` | 503/529 / other 5xx | yes |
-| `timeout` / `network` | Attempt timed out / connection failed | yes |
-| `invalid_response` | Unparseable or inconsistent answer | yes |
+| `timeout` / `network` | Attempt timed out (also your own fetch's timeout) / connection failed | yes |
+| `invalid_response` | Empty/unparseable body (retried), or an answer that breaks the schema (not retried) | if transient |
 | `content_blocked` | Safety block or refusal | no |
 | `unsupported` | Target cannot serve this input | (skipped) |
 | `circuit_open` | Target temporarily disabled by its breaker | (skipped) |
-| `aborted` | Your `AbortSignal` fired | never falls back |
+| `aborted` | Your `AbortSignal` fired (or a hedge loser was cancelled) | never falls back |
 | `configuration` | Bad client config | — |
 | `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
 
 Errors also carry `status`, `provider`, `model`, `requestId`, `providerCode`,
 `retryAfterMs`, the raw `body`, and — when thrown by `decide()` — the full
-`attempts` trail:
+`attempts` trail (`JSON.stringify(error)` includes a flat copy for logs):
 
 ```ts
 import { AllTargetsFailedError, DecisionError } from 'decisionkit';
@@ -505,7 +505,14 @@ npm test            # vitest: unit, adapter contract, routing and real-HTTP e2e 
 npm run typecheck   # strict tsc incl. type-level tests
 npm run build       # dist/
 npm run check       # all of the above
+npm run test:pack   # pack, install into a scratch app, import + type-check the published build
+npm run test:live   # opt-in: real endpoints for every provider whose key is set (see test/live)
 ```
+
+The protocol mappings were built from the providers' SDK sources and API
+schemas, not against live accounts. Run `npm run test:live` with your keys once
+before relying on a provider: its questions have obvious answers, so it also
+catches a mapping that "works" but scrambles options.
 
 Layout: `src/core` (errors, retry, circuit breaker, HTTP, events),
 `src/providers` (one file per wire protocol + presets), `src/client.ts`
