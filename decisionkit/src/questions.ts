@@ -90,6 +90,9 @@ export function normalizeOptions(raw: readonly (string | OptionSpec)[] | undefin
   if (!Array.isArray(raw)) throw invalid(`${where}: options must be an array`);
   const seen = new Set<string>();
   return raw.map((entry, i) => {
+    if (typeof entry !== 'string' && (typeof entry !== 'object' || entry === null)) {
+      throw invalid(`${where}: option #${i} must be a string or { value, description }`);
+    }
     const option: OptionSpec = typeof entry === 'string' ? { value: entry } : { ...entry };
     if (typeof option.value !== 'string' || option.value.length === 0) {
       throw invalid(`${where}: option #${i} must have a non-empty string value`);
@@ -97,6 +100,7 @@ export function normalizeOptions(raw: readonly (string | OptionSpec)[] | undefin
     if (CONTROL_OR_EDGE_SPACE.test(option.value)) {
       throw invalid(`${where}: option "${option.value}" must not contain control characters or leading/trailing whitespace`);
     }
+    if (option.value === '__proto__') throw invalid(`${where}: "__proto__" is reserved and cannot be an option value`);
     if (seen.has(option.value)) throw invalid(`${where}: duplicate option "${option.value}"`);
     seen.add(option.value);
     if (option.description === undefined || option.description === '') delete option.description;
@@ -107,6 +111,9 @@ export function normalizeOptions(raw: readonly (string | OptionSpec)[] | undefin
 export function normalizeLevels(raw: readonly (string | LevelSpec)[] | undefined, where: string): LevelSpec[] {
   if (!Array.isArray(raw)) throw invalid(`${where}: levels must be an array`);
   return raw.map((entry, i) => {
+    if (typeof entry !== 'string' && (typeof entry !== 'object' || entry === null)) {
+      throw invalid(`${where}: level #${i} must be a string or { label, description }`);
+    }
     const level: LevelSpec = typeof entry === 'string' ? { label: entry } : { ...entry };
     if (typeof level.label !== 'string' || level.label.trim() === '') {
       throw invalid(`${where}: level #${i} must have a non-empty label`);
@@ -172,7 +179,11 @@ export function prepareRequest(input: DecisionInput, questions: QuestionSet): Pr
   for (const id of ids) {
     const where = `questions.${id}`;
     if (id.trim() === '') throw invalid('question ids must be non-empty');
+    if (id === '__proto__') throw invalid('"__proto__" is reserved and cannot be a question id');
     const question = questions[id] as Question;
+    if (typeof question !== 'object' || question === null || Array.isArray(question)) {
+      throw invalid(`${where}: expected a question object (use the q.* builders)`);
+    }
     const instructions = requireInstructions(question, where);
     switch (question?.type) {
       case 'boolean': {

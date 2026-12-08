@@ -16,6 +16,11 @@ export const DEFAULT_CIRCUIT_POLICY: CircuitBreakerPolicy = Object.freeze({
   cooldownMs: 30_000,
 });
 
+/** Proof that `tryAcquire` admitted a request. */
+export interface CircuitPermit {
+  readonly probe: boolean;
+}
+
 export type CircuitState = 'closed' | 'open' | 'half_open';
 
 export interface CircuitSnapshot {
@@ -35,7 +40,8 @@ export class CircuitBreaker {
   private state: CircuitState = 'closed';
   private failures = 0;
   private openedAt = 0;
-  private probeInFlight = false;
+  /** The permit of the request currently probing a half-open circuit. */
+  private probe: CircuitPermit | undefined;
 
   constructor(
     private policy: CircuitBreakerPolicy,
@@ -47,31 +53,38 @@ export class CircuitBreaker {
     if (!policy.enabled) this.reset();
   }
 
-  /** Returns true if a request may be sent now. Claims the probe slot when half-open. */
-  tryAcquire(): boolean {
-    if (!this.policy.enabled) return true;
+  /**
+   * Returns a permit if a request may be sent now, else undefined. When the
+   * circuit is half-open, the permit claims the single probe slot.
+   */
+  tryAcquire(): CircuitPermit | undefined {
+    if (!this.policy.enabled) return { probe: false };
     if (this.state === 'open') {
-      if (this.now() - this.openedAt < this.policy.cooldownMs) return false;
+      if (this.now() - this.openedAt < this.policy.cooldownMs) return undefined;
       this.state = 'half_open';
-      this.probeInFlight = false;
+      this.probe = undefined;
     }
     if (this.state === 'half_open') {
-      if (this.probeInFlight) return false;
-      this.probeInFlight = true;
-      return true;
+      if (this.probe) return undefined;
+      this.probe = { probe: true };
+      return this.probe;
     }
-    return true;
+    return { probe: false };
   }
 
-  /** Releases a claimed probe slot without recording an outcome (e.g. caller abort). */
-  release(): void {
-    if (this.state === 'half_open') this.probeInFlight = false;
+  /**
+   * Gives a permit back without recording an outcome (e.g. caller abort).
+   * Only the current probe's permit frees the probe slot, so a stale request
+   * from before the circuit opened cannot release someone else's probe.
+   */
+  release(permit: CircuitPermit): void {
+    if (permit === this.probe) this.probe = undefined;
   }
 
   recordSuccess(): void {
     this.state = 'closed';
     this.failures = 0;
-    this.probeInFlight = false;
+    this.probe = undefined;
   }
 
   recordFailure(error: DecisionError): void {
@@ -85,14 +98,14 @@ export class CircuitBreaker {
     if (this.state === 'half_open' || this.failures >= this.policy.failureThreshold) {
       this.state = 'open';
       this.openedAt = this.now();
-      this.probeInFlight = false;
+      this.probe = undefined;
     }
   }
 
   reset(): void {
     this.state = 'closed';
     this.failures = 0;
-    this.probeInFlight = false;
+    this.probe = undefined;
   }
 
   snapshot(): CircuitSnapshot {

@@ -12,6 +12,8 @@ export interface Clock {
   setTimer(fn: () => void, ms: number): () => void;
 }
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 export const systemClock: Clock = {
   now: () => Date.now(),
   sleep: (ms, signal) =>
@@ -27,11 +29,14 @@ export const systemClock: Clock = {
       const timer = setTimeout(() => {
         signal?.removeEventListener('abort', onAbort);
         resolve();
-      }, Math.max(0, ms));
+      }, Math.min(MAX_TIMER_MS, Math.max(0, ms)));
       signal?.addEventListener('abort', onAbort, { once: true });
     }),
   setTimer: (fn, ms) => {
-    const timer = setTimeout(fn, Math.max(0, ms));
+    // No timer for an infinite budget; clamp to setTimeout's 32-bit range
+    // (larger values would fire after 1 ms).
+    if (ms === Infinity) return () => {};
+    const timer = setTimeout(fn, Math.min(MAX_TIMER_MS, Math.max(0, ms)));
     // Do not keep a Node process alive just for a request timeout.
     (timer as { unref?: () => void }).unref?.();
     return () => clearTimeout(timer);

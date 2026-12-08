@@ -114,6 +114,13 @@ export class DecisionError extends Error {
       retryAfterMs: this.retryAfterMs,
       requestId: this.requestId,
       providerCode: this.providerCode,
+      // Flattened: the recorded errors may include this one (no cycles in logs).
+      ...(this.attempts.length > 0 && {
+        attempts: this.attempts.map(({ error, ...rest }) => ({
+          ...rest,
+          ...(error && { error: { code: error.code, message: error.message } }),
+        })),
+      }),
     };
   }
 }

@@ -53,16 +53,16 @@ describe('CircuitBreaker', () => {
   it('opens after N consecutive infrastructure failures and rejects until cooldown', () => {
     const { cb, tick } = setup(3, 1000);
     for (let i = 0; i < 2; i++) {
-      expect(cb.tryAcquire()).toBe(true);
+      expect(cb.tryAcquire()).toBeDefined();
       cb.recordFailure(err('server'));
     }
     expect(cb.snapshot().state).toBe('closed');
     cb.tryAcquire();
     cb.recordFailure(err('timeout'));
     expect(cb.snapshot()).toMatchObject({ state: 'open', consecutiveFailures: 3, retryAt: 1000 });
-    expect(cb.tryAcquire()).toBe(false);
+    expect(cb.tryAcquire()).toBeUndefined();
     tick(999);
-    expect(cb.tryAcquire()).toBe(false);
+    expect(cb.tryAcquire()).toBeUndefined();
     tick(1);
     expect(cb.snapshot().state).toBe('half_open');
   });
@@ -71,16 +71,16 @@ describe('CircuitBreaker', () => {
     const { cb, tick } = setup(1, 1000);
     cb.recordFailure(err('server'));
     tick(1000);
-    expect(cb.tryAcquire()).toBe(true);
-    expect(cb.tryAcquire()).toBe(false); // second concurrent caller is held back
+    expect(cb.tryAcquire()).toBeDefined();
+    expect(cb.tryAcquire()).toBeUndefined(); // second concurrent caller is held back
     cb.recordFailure(err('network'));
     expect(cb.snapshot().state).toBe('open');
     tick(1000);
-    expect(cb.tryAcquire()).toBe(true);
+    expect(cb.tryAcquire()).toBeDefined();
     cb.recordSuccess();
     expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
-    expect(cb.tryAcquire()).toBe(true);
-    expect(cb.tryAcquire()).toBe(true);
+    expect(cb.tryAcquire()).toBeDefined();
+    expect(cb.tryAcquire()).toBeDefined();
   });
 
   it('does not count caller mistakes, and a success resets the streak', () => {
@@ -99,15 +99,26 @@ describe('CircuitBreaker', () => {
     cb.recordFailure(err('authentication'));
     expect(cb.snapshot().state).toBe('open');
     tick(10);
-    expect(cb.tryAcquire()).toBe(true);
-    cb.release();
-    expect(cb.tryAcquire()).toBe(true);
+    const probe = cb.tryAcquire()!;
+    expect(probe.probe).toBe(true);
+    cb.release(probe);
+    expect(cb.tryAcquire()).toBeDefined();
+  });
+
+  it('a stale permit from before the circuit opened cannot release the current probe', () => {
+    const { cb, tick } = setup(1, 10);
+    const stale = cb.tryAcquire()!; // request A starts while closed
+    cb.recordFailure(err('server')); // other traffic opens the circuit
+    tick(10);
+    expect(cb.tryAcquire()?.probe).toBe(true); // request C probes
+    cb.release(stale); // A is aborted
+    expect(cb.tryAcquire()).toBeUndefined(); // still only one probe
   });
 
   it('is a no-op when disabled', () => {
     const cb = new CircuitBreaker({ ...DEFAULT_CIRCUIT_POLICY, enabled: false, failureThreshold: 1 }, () => 0);
     cb.recordFailure(err('server'));
-    expect(cb.tryAcquire()).toBe(true);
+    expect(cb.tryAcquire()).toBeDefined();
   });
 });
 

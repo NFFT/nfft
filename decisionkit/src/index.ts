@@ -8,6 +8,7 @@ export {
   DecisionClient,
   createDecisionClient,
   type ClientStatus,
+  type ConfigPatch,
   type DecideOptions,
   type DecisionClientConfig,
   type DecisionClientSettings,

@@ -221,7 +221,8 @@ For each target, in order:
    `timeout`, `network`, a garbled response) **retry** the same target with
    exponential backoff + jitter, or exactly the server's `Retry-After` /
    `google.rpc.RetryInfo` delay. If the server asks for a longer wait than
-   `retry.maxRetryAfterMs`, don't wait: move on.
+   `retry.maxRetryAfterMs`, or the wait would run past the call's `timeoutMs`
+   deadline, don't wait: move on.
 4. Otherwise **fall back** to the next target (by default on every error except
    a caller abort; restrict with `fallbackOn`).
 
@@ -233,21 +234,41 @@ createDecisionClient({
   retry: { maxRetries: 2, initialDelayMs: 250, maxDelayMs: 8000, multiplier: 2,
            jitter: 'full', maxRetryAfterMs: 20000 },                    // defaults shown
   circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 30000 },
-  attemptTimeoutMs: 15000,   // per HTTP attempt
-  timeoutMs: 60000,          // whole call, across retries and fallbacks
+  attemptTimeoutMs: 15000,   // per HTTP attempt (Infinity: none)
+  timeoutMs: 60000,          // whole call, across retries and fallbacks (Infinity: none)
   fallbackOn: ['rate_limited', 'overloaded', 'server', 'timeout', 'network', 'authentication'],
   maxConcurrentChunks: 4,
+  hedge: undefined,          // e.g. { afterMs: 800 }, see below
   allowRefusals: false,
 });
 ```
 
 Per call, override any of these: `decide(request, { route: 'cheap', signal,
-timeoutMs, attemptTimeoutMs, retry, escalate, allowRefusals })`.
+timeoutMs, attemptTimeoutMs, retry, escalate, hedge, allowRefusals })`
+(`escalate: false` / `hedge: false` switch them off for one call). Invalid
+values throw a `configuration` error before any request is sent.
+
+A provider that ignores its abort signal cannot stall a call: every attempt is
+raced against its timeout. A timeout raised by your own `fetch` (for example
+`AbortSignal.timeout()`) counts as a retryable `timeout`, not as a caller abort.
 
 **Circuit breaker.** After `failureThreshold` consecutive infrastructure
 failures (5xx, timeouts, network, rate limits, bad credentials) a target is
 skipped for `cooldownMs`; then one probe request is let through. Invalid
 requests never trip it.
+
+**Hedged requests (tail latency).** With `hedge: { afterMs, maxParallel? }`,
+when the running target has not answered after `afterMs` the next target is
+started *in parallel*; the first good answer wins and the others are cancelled
+(recorded in `attempts` as `aborted`; cancellations never count against a
+circuit). A target that fails outright hands over immediately, as without
+hedging. `maxParallel` (default 2) caps the targets in flight. Hedging costs
+extra calls, so set `afterMs` around your primary's p95 latency.
+
+```ts
+createDecisionClient({ …, route: ['gemini', 'openai'], hedge: { afterMs: 800 } });
+await decisions.decide(request, { hedge: false });   // not for this call
+```
 
 **Escalation (second opinions).** Route cheap-first and escalate when unsure:
 
@@ -260,14 +281,20 @@ createDecisionClient({
 ```
 
 If any (or the listed `questions`) answer's `confidence` is below the
-threshold, the next target is asked. If the next target fails, the earlier
-answer is still returned. Note that confidence is not comparable across
+threshold, the next target is asked; listed ids that the request did not ask
+are ignored. If the next target fails or the call's deadline expires, the
+earlier answer is still returned (a caller abort still aborts). Note that confidence is not comparable across
 models in an absolute sense; tune thresholds per model.
 
 **Refusals.** OpenAI (and some gateways) can refuse individual questions.
 By default a refusal counts as a failure (`content_blocked`) and the request
 falls back. With `allowRefusals: true` the answer is `{ type: 'refusal' }`
-and its id is listed in `result.refusals` (the answer types widen accordingly).
+and its id is listed in `result.refusals`. The answer types widen
+accordingly: per call with the literal `{ allowRefusals: true }`, or for every
+call when the client is created with `allowRefusals: true` (the client is then
+a `DecisionClient<true>`; a config object you type yourself is a
+`DecisionClientConfig<true>`). Because it changes the types, `allowRefusals`
+cannot be changed with `configure()`.
 
 ---
 
@@ -276,8 +303,8 @@ and its id is listed in `result.refusals` (the answer types widen accordingly).
 All routing state is live; calls already in flight keep the route they started with.
 
 ```ts
-decisions.setPrimary('jev/jev-1.14.0');          // move/insert at the front
-decisions.setFallbacks(['local', 'openai']);     // keep primary, replace the rest
+decisions.setPrimary('jev/jev-1.14.0');          // move/insert at the front (keeps its per-target settings)
+decisions.setFallbacks(['local', 'openai']);     // keep primary, replace the rest ([] for none)
 decisions.setRoute('openai, local');             // replace everything
 decisions.defineRoute('night', ['local']);
 decisions.useRoute('night');                     // switch to a named route
@@ -289,13 +316,18 @@ decisions.addProvider('backup', { type: 'openrouter' });
 decisions.updateProvider('jev', { apiKey: rotatedKey });   // merge + rebuild, resets its circuits
 decisions.removeProvider('backup', { prune: true });       // and drop it from routes
 
-decisions.configure({ retry: { maxRetries: 0 }, attemptTimeoutMs: 5000, escalate: undefined });
+decisions.configure({ retry: { maxRetries: 0 }, attemptTimeoutMs: 5000, escalate: undefined, hedge: { afterMs: 500 } });
 decisions.resetCircuits();                       // all, a provider, or one target
 
 decisions.status();
 // { routeName, route: ['jev/jev-1.14.0', …], routes, providers, disabled,
 //   targets: [{ label, provider, model, enabled, circuit: { state, consecutiveFailures, retryAt? } }] }
 ```
+
+`setPrimary` / `setFallbacks` produce an inline route: when a named route was
+active, it is left unchanged and `status().routeName` becomes `undefined`. A
+route may list each target once (`'p'` and `'p/<its default model>'` are the
+same target).
 
 A typical pattern is a feature flag or admin endpoint that calls `setRoute` /
 `useRoute` from a config service, and a health probe that reads `status()`.
@@ -354,6 +386,7 @@ const off = decisions.on({
   onTargetSkipped: (e) => {},          // disabled / circuit open / unsupported
   onFallback: (e) => metrics.inc('decision_fallback', { from: e.from.label, to: e.to.label, code: e.error.code }),
   onEscalate: (e) => {},
+  onHedge: (e) => {},                  // { from: [still running], to } — started in parallel
   onSuccess: (e) => {},                // target, attempt, durationMs, totalDurationMs
   onFailure: (e) => {},
 });

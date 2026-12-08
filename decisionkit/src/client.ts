@@ -2,6 +2,7 @@ import { CircuitBreaker, DEFAULT_CIRCUIT_POLICY, type CircuitBreakerPolicy, type
 import {
   AllTargetsFailedError,
   DecisionError,
+  isAbortError,
   toDecisionError,
   type AttemptRecord,
   type DecisionErrorCode,
@@ -9,7 +10,7 @@ import {
 import { emit, type DecisionHooks, type TargetInfo } from './core/events.js';
 import type { FetchLike } from './core/http.js';
 import { resolveRetryPolicy, retryDelay, type RetryPolicy } from './core/retry.js';
-import { makeTimeoutError, systemClock, type Clock, type RandomSource } from './core/runtime.js';
+import { abortReason, makeTimeoutError, systemClock, type Clock, type RandomSource } from './core/runtime.js';
 import { finalizeAnswers } from './finalize.js';
 import { createProvider, isDecisionProvider, type ProviderConfig } from './providers/index.js';
 import type { DecisionProvider, PreparedRequest, ProviderAnswer, ProviderResponse } from './providers/types.js';
@@ -82,7 +83,11 @@ export interface DecisionClientSettings {
   maxConcurrentChunks: number;
 }
 
-export interface DecisionClientConfig {
+/**
+ * Client configuration. `Refusals` is the type of `allowRefusals`: write
+ * `DecisionClientConfig<true>` for a typed config object that enables it.
+ */
+export interface DecisionClientConfig<Refusals extends boolean = false> {
   /** Provider instances by name: declarative configs or custom `DecisionProvider` objects. */
   providers: Record<string, ProviderConfig | DecisionProvider>;
   /** Default route: primary first, then fallbacks. Required unless `defaultRoute` names one of `routes`. */
@@ -98,7 +103,8 @@ export interface DecisionClientConfig {
   fallbackOn?: FallbackPolicy;
   escalate?: EscalationPolicy | undefined;
   hedge?: HedgePolicy | undefined;
-  allowRefusals?: boolean;
+  /** Return per-question refusals (typed into every answer) instead of failing over. Default false. */
+  allowRefusals?: Refusals;
   maxConcurrentChunks?: number;
   hooks?: DecisionHooks | readonly DecisionHooks[];
   /** Custom fetch (proxies, instrumentation, tests). Defaults to `globalThis.fetch`. */
@@ -154,7 +160,7 @@ let requestCounter = 0;
  * fallbacks and optional confidence-based escalation. All routing state can
  * be changed at runtime; in-flight calls keep the route they started with.
  */
-export class DecisionClient {
+export class DecisionClient<Refusals extends boolean = false> {
   private readonly providers = new Map<string, DecisionProvider>();
   private readonly providerConfigs = new Map<string, ProviderConfig | DecisionProvider>();
   private readonly routes = new Map<string, ResolvedTarget[]>();
@@ -167,7 +173,11 @@ export class DecisionClient {
   private readonly clock: Clock;
   private readonly random: RandomSource;
 
-  constructor(config: DecisionClientConfig) {
+  /**
+   * `allowRefusals: true` in the config makes refusals part of every
+   * answer's type (`Refusals` is inferred from the literal).
+   */
+  constructor(config: DecisionClientConfig<Refusals>) {
     if (typeof config !== 'object' || config === null) throw configError('config must be an object');
     this.clock = config.clock ?? systemClock;
     this.random = config.random ?? Math.random;
@@ -222,7 +232,16 @@ export class DecisionClient {
     request: DecisionRequest<Q>,
     options: DecideOptions & { allowRefusals: true },
   ): Promise<DecisionResult<Q, AnswersWithRefusalsFor<Q>>>;
-  decide<const Q extends QuestionSet>(request: DecisionRequest<Q>, options?: DecideOptions): Promise<DecisionResult<Q>>;
+  decide<const Q extends QuestionSet>(
+    request: DecisionRequest<Q>,
+    options: DecideOptions & { allowRefusals: false },
+  ): Promise<DecisionResult<Q>>;
+  decide<const Q extends QuestionSet>(
+    request: DecisionRequest<Q>,
+    options?: DecideOptions & { allowRefusals?: undefined },
+  ): Promise<DecisionResult<Q, [Refusals] extends [false] ? AnswersFor<Q> : AnswersWithRefusalsFor<Q>>>;
+  /** `allowRefusals` not known statically: refusals are possible. */
+  decide<const Q extends QuestionSet>(request: DecisionRequest<Q>, options: DecideOptions): Promise<DecisionResult<Q, AnswersWithRefusalsFor<Q>>>;
   async decide<const Q extends QuestionSet>(
     request: DecisionRequest<Q>,
     options: DecideOptions = {},
@@ -270,18 +289,25 @@ export class DecisionClient {
     return this;
   }
 
-  /** Makes `target` the primary; it is moved to the front (or inserted) and the rest keep their order. */
+  /**
+   * Makes `target` the primary; it is moved to the front (or inserted) and the
+   * rest keep their order. A target given as a string keeps the per-target
+   * settings it already has in the route. The result is an inline route (a
+   * named route that was active is left unchanged).
+   */
   setPrimary(target: TargetSpec): this {
-    const [primary] = parseRoute([target]);
-    const rest = this.activeTargets().filter((t) => !(t.provider === primary!.provider && t.model === primary!.model));
-    return this.setRouteTargets([primary!, ...rest]);
+    const current = this.activeTargets();
+    const [parsed] = parseRoute([target]);
+    const label = this.label(parsed!);
+    const existing = typeof target === 'string' ? current.find((t) => this.label(t) === label) : undefined;
+    return this.setRouteTargets([existing ?? parsed!, ...current.filter((t) => this.label(t) !== label)]);
   }
 
-  /** Keeps the current primary and replaces everything after it. */
+  /** Keeps the current primary and replaces everything after it (`[]` or `''` for none). Results in an inline route. */
   setFallbacks(fallbacks: RouteSpec): this {
     const [primary] = this.activeTargets();
-    const rest = typeof fallbacks === 'string' && fallbacks.trim() === '' ? [] : parseRoute(fallbacks);
-    return this.setRouteTargets([primary!, ...rest]);
+    const empty = Array.isArray(fallbacks) ? fallbacks.length === 0 : typeof fallbacks === 'string' && fallbacks.trim() === '';
+    return this.setRouteTargets([primary!, ...(empty ? [] : parseRoute(fallbacks))]);
   }
 
   /** Adds a provider instance at runtime. */
@@ -358,7 +384,6 @@ export class DecisionClient {
     if (patch.fallbackOn !== undefined) next.fallbackOn = patch.fallbackOn;
     if ('escalate' in patch) next.escalate = patch.escalate;
     if ('hedge' in patch) next.hedge = patch.hedge;
-    if (patch.allowRefusals !== undefined) next.allowRefusals = patch.allowRefusals;
     if (patch.maxConcurrentChunks !== undefined) next.maxConcurrentChunks = patch.maxConcurrentChunks;
     validateSettings(next);
     this.settings = next;
@@ -426,10 +451,14 @@ export class DecisionClient {
   }
 
   private checkRoute(targets: ResolvedTarget[]): ResolvedTarget[] {
+    const seen = new Set<string>();
     for (const t of targets) {
       if (!this.providers.has(t.provider)) {
         throw configError(`route references unknown provider "${t.provider}" (known: ${[...this.providers.keys()].join(', ')})`);
       }
+      const label = this.label(t);
+      if (seen.has(label)) throw configError(`route lists ${label} twice`);
+      seen.add(label);
       if (t.attemptTimeoutMs !== undefined && !(t.attemptTimeoutMs > 0)) {
         throw configError(`target "${formatTarget(t)}": attemptTimeoutMs must be positive`);
       }
@@ -437,8 +466,16 @@ export class DecisionClient {
     return targets;
   }
 
+  /** Installs an inline route; later duplicates of a target (same resolved label) are dropped. */
   private setRouteTargets(targets: ResolvedTarget[]): this {
-    this.active = { kind: 'inline', targets: this.checkRoute(dedupe(targets)) };
+    const seen = new Set<string>();
+    const unique = targets.filter((t) => {
+      const label = this.label(t);
+      if (seen.has(label)) return false;
+      seen.add(label);
+      return true;
+    });
+    this.active = { kind: 'inline', targets: this.checkRoute(unique) };
     return this;
   }
 
@@ -496,6 +533,7 @@ export class DecisionClient {
     let prepared: Prepared;
     let targets: ResolvedTarget[];
     try {
+      validateCallOptions(options);
       prepared = prepareRequest(input, questions);
       targets = this.resolveRouteOption(options.route);
     } catch (error) {
@@ -506,25 +544,30 @@ export class DecisionClient {
     const allowRefusals = options.allowRefusals ?? settings.allowRefusals;
     const timeoutMs = options.timeoutMs ?? settings.timeoutMs;
 
-    // Overall deadline, linked with the caller's signal.
+    // Overall deadline, linked with the caller's signal. A non-finite budget means none.
     const deadline = new AbortController();
+    const deadlineAt = timeoutMs !== undefined && Number.isFinite(timeoutMs) ? started + timeoutMs : undefined;
     const cancelDeadline =
-      timeoutMs !== undefined
-        ? this.clock.setTimer(() => deadline.abort(makeTimeoutError(`decide() exceeded its ${timeoutMs} ms budget`)), timeoutMs)
+      deadlineAt !== undefined
+        ? this.clock.setTimer(() => deadline.abort(makeTimeoutError(`decide() exceeded its ${timeoutMs} ms budget`)), timeoutMs!)
         : () => {};
     const callSignal = anySignal([options.signal, deadline.signal]);
+    // Memoized so every attempt record and the thrown error share one instance.
+    let stopped: DecisionError | undefined;
     const interrupted = (): DecisionError | undefined => {
+      if (stopped) return stopped;
       if (options.signal?.aborted) {
-        return new DecisionError({ code: 'aborted', message: 'The decision request was aborted', cause: options.signal.reason });
+        stopped = new DecisionError({ code: 'aborted', message: 'The decision request was aborted', cause: options.signal.reason });
+      } else if (deadline.signal.aborted) {
+        stopped = new DecisionError({ code: 'timeout', message: `decide() exceeded its ${timeoutMs} ms budget`, retryable: false });
       }
-      if (deadline.signal.aborted) {
-        return new DecisionError({ code: 'timeout', message: `decide() exceeded its ${timeoutMs} ms budget`, retryable: false });
-      }
-      return undefined;
+      return stopped;
     };
+    // Attempts currently waiting on a provider, so cancelled ones still show up in `attempts`.
+    const inflight = new Map<AttemptRecord, number>();
 
     const hedge = options.hedge === false ? undefined : (options.hedge ?? settings.hedge);
-    const maxParallel = hedge ? Math.max(1, Math.floor(hedge.maxParallel ?? 2)) : 1;
+    const maxParallel = hedge ? (hedge.maxParallel ?? 2) : 1;
 
     // Targets are launched in route order. Sequentially, the next one starts
     // only after the previous one failed; with hedging, also when the running
@@ -553,25 +596,27 @@ export class DecisionClient {
         retry: resolveRetryPolicy(settings.retry, target.retry, options.retry),
         attemptTimeoutMs: options.attemptTimeoutMs ?? target.attemptTimeoutMs ?? settings.attemptTimeoutMs,
         maxConcurrentChunks: settings.maxConcurrentChunks,
+        deadlineAt,
+        inflight,
       })
         .then((outcome) => ({ kind: 'settled' as const, index, outcome }))
         .finally(() => linked.dispose());
       running.set(index, { abort, promise });
     };
 
-    /** Cancels targets still running (a winner was found or the call ends). */
-    const cancelRunning = (reason: string): void => {
-      for (const [index, run] of running) {
-        const target = targets[index]!;
-        const error = new DecisionError({
-          code: 'aborted',
-          message: `cancelled: ${reason}`,
-          provider: target.provider,
-          model: this.resolveModel(target) ?? '',
-        });
-        attempts.push({ target: this.label(target), provider: target.provider, model: this.resolveModel(target) ?? '', attempt: 0, durationMs: 0, error });
-        run.abort.abort(error);
+    /**
+     * Cancels targets still running (a winner was found or the call ends).
+     * Their in-flight attempts are recorded now, before the result is returned.
+     */
+    const cancelRunning = (reason: string | DecisionError): void => {
+      if (running.size === 0) return;
+      const error = typeof reason === 'string' ? new DecisionError({ code: 'aborted', message: `cancelled: ${reason}` }) : reason;
+      const now = this.clock.now();
+      for (const [record, startedAt] of inflight) {
+        attempts.push({ ...record, durationMs: now - startedAt, error });
       }
+      inflight.clear();
+      for (const run of running.values()) run.abort.abort(error);
       running.clear();
     };
 
@@ -614,7 +659,9 @@ export class DecisionClient {
 
         const stop = interrupted();
         if (stop) {
-          cancelRunning(stop.message);
+          // A second opinion that runs out of time keeps the first answer; a caller abort does not.
+          if (escalated && stop.code === 'timeout') return finishEscalated();
+          cancelRunning(stop);
           return fail(stop);
         }
 
@@ -715,7 +762,8 @@ export class DecisionClient {
     if (problem) return skip('unsupported', `${label} cannot serve this request: ${problem}`);
 
     const breaker = this.circuitFor(label);
-    if (!breaker.tryAcquire()) {
+    const permit = breaker.tryAcquire();
+    if (!permit) {
       const snap = breaker.snapshot();
       return skip('circuit_open', `circuit for ${label} is open${snap.retryAt !== undefined ? ` until t=${snap.retryAt}` : ''}`);
     }
@@ -764,7 +812,7 @@ export class DecisionClient {
       };
     } catch (thrown) {
       const error = run.interrupted() ?? toDecisionError(thrown, { provider: target.provider, model });
-      if (error.code === 'aborted' || (error.code === 'timeout' && run.interrupted())) breaker.release();
+      if (error.code === 'aborted' || (error.code === 'timeout' && run.interrupted())) breaker.release(permit);
       else breaker.recordFailure(error);
       // Errors raised after a successful round-trip (e.g. finalization) belong to that attempt.
       if (!attempts.some((a) => a.error === error)) {
@@ -800,29 +848,52 @@ export class DecisionClient {
       );
       const attemptSignal = anySignal([signal, attemptAbort.signal]);
       const started = this.clock.now();
+      const record: AttemptRecord = {
+        target: target.label,
+        provider: target.provider,
+        model,
+        attempt,
+        durationMs: 0,
+        ...(chunkIndex !== undefined && { chunk: chunkIndex }),
+      };
+      run.inflight.set(record, started);
+      // Records the attempt unless the router already did so while cancelling it.
+      const settle = (error?: DecisionError): void => {
+        if (!run.inflight.delete(record)) return;
+        run.attempts.push({ ...record, durationMs: this.clock.now() - started, ...(error && { error }) });
+      };
       let error: DecisionError;
       try {
-        const response = await provider.decide(chunk, {
-          model,
-          signal: attemptSignal.signal,
-          fetch: this.fetchImpl,
-          attempt,
-          now: () => this.clock.now(),
-        });
+        // Raced against the signal: a provider that ignores it cannot stall the router.
+        const response = await raceSignal(
+          provider.decide(chunk, {
+            model,
+            signal: attemptSignal.signal,
+            fetch: this.fetchImpl,
+            attempt,
+            now: () => this.clock.now(),
+          }),
+          attemptSignal.signal,
+        );
         checkComplete(response, chunk, target);
-        run.attempts.push({
-          target: target.label,
-          provider: target.provider,
-          model,
-          attempt,
-          durationMs: this.clock.now() - started,
-          ...(chunkIndex !== undefined && { chunk: chunkIndex }),
-        });
+        settle();
         return response;
       } catch (thrown) {
         const interrupted = run.interrupted();
-        if (interrupted) throw interrupted;
-        if (signal.aborted && !attemptAbort.signal.aborted) throw thrown; // a sibling chunk failed
+        if (interrupted) {
+          settle(interrupted);
+          throw interrupted;
+        }
+        if (signal.aborted && !attemptAbort.signal.aborted) {
+          // Cancelled from outside: a sibling chunk failed or another target won.
+          const reason = signal.reason;
+          settle(
+            reason instanceof DecisionError && reason.code === 'aborted'
+              ? reason
+              : new DecisionError({ code: 'aborted', message: 'cancelled: another chunk failed', provider: target.provider, model }),
+          );
+          throw reason ?? thrown;
+        }
         error = attemptAbort.signal.aborted
           ? new DecisionError({
               code: 'timeout',
@@ -830,25 +901,26 @@ export class DecisionClient {
               provider: target.provider,
               model,
             })
-          : toDecisionError(thrown, { provider: target.provider, model });
+          : isAbortError(thrown)
+            ? // Not our signal: e.g. a custom fetch with its own AbortSignal.timeout().
+              new DecisionError({
+                code: 'timeout',
+                message: `${target.label}: the request was aborted by the transport`,
+                provider: target.provider,
+                model,
+                cause: thrown,
+              })
+            : toDecisionError(thrown, { provider: target.provider, model });
       } finally {
         cancelTimer();
         attemptSignal.dispose();
       }
 
       const durationMs = this.clock.now() - started;
-      run.attempts.push({
-        target: target.label,
-        provider: target.provider,
-        model,
-        attempt,
-        durationMs,
-        error,
-        ...(chunkIndex !== undefined && { chunk: chunkIndex }),
-      });
+      settle(error);
       let delay = retryDelay(run.retry, error, attempt - 1, this.random);
-      const remaining = this.remainingBudget(run);
-      if (delay !== undefined && remaining !== undefined && delay >= remaining) delay = undefined;
+      // Sleeping past the overall deadline would forfeit the fallbacks.
+      if (delay !== undefined && run.deadlineAt !== undefined && this.clock.now() + delay >= run.deadlineAt) delay = undefined;
       emit(this.hooks, 'onAttemptFailed', {
         requestId: run.requestId,
         target,
@@ -866,17 +938,13 @@ export class DecisionClient {
       }
     }
   }
-
-  private remainingBudget(_run: TargetRun): number | undefined {
-    // The deadline timer aborts in-flight work; sleeping past it is pointless
-    // but harmless, so no separate bookkeeping is needed here.
-    return undefined;
-  }
 }
 
 /** Shorthand for `new DecisionClient(config)`. */
-export function createDecisionClient(config: DecisionClientConfig): DecisionClient {
-  return new DecisionClient(config);
+export function createDecisionClient<Refusals extends boolean = false>(
+  config: DecisionClientConfig<Refusals>,
+): DecisionClient<Refusals> {
+  return new DecisionClient<Refusals>(config);
 }
 
 // ---------------------------------------------------------------------------
@@ -895,11 +963,20 @@ interface TargetRun {
   retry: RetryPolicy;
   attemptTimeoutMs: number;
   maxConcurrentChunks: number;
+  /** Clock time of the overall deadline, if any. */
+  deadlineAt: number | undefined;
+  inflight: Map<AttemptRecord, number>;
 }
 
-/** Settings that `configure()` can change; `undefined` restores the default. */
+/**
+ * Settings that `configure()` can change. `allowRefusals` is fixed at
+ * construction because it determines the answer types.
+ */
 export type ConfigPatch = {
-  [K in keyof Omit<DecisionClientConfig, 'providers' | 'route' | 'routes' | 'defaultRoute' | 'hooks' | 'fetch' | 'clock' | 'random'>]?:
+  [K in keyof Omit<
+    DecisionClientConfig,
+    'providers' | 'route' | 'routes' | 'defaultRoute' | 'hooks' | 'fetch' | 'clock' | 'random' | 'allowRefusals'
+  >]?:
     | DecisionClientConfig[K]
     | undefined;
 };
@@ -922,10 +999,11 @@ function info(result: { provider: string; model: string; target: string }): Targ
 function shouldEscalate(policy: EscalationPolicy, result: UntypedDecisionResult): boolean {
   try {
     if (typeof policy === 'function') return policy(result);
-    const ids = policy.questions ?? Object.keys(result.answers);
+    // Ids the request did not ask are ignored (e.g. `ask()`, or a narrower request).
+    const ids = (policy.questions ?? Object.keys(result.answers)).filter((id) => Object.hasOwn(result.answers, id));
     return ids.some((id) => {
-      const answer = result.answers[id];
-      if (!answer || answer.type === 'refusal') return true;
+      const answer = result.answers[id]!;
+      if (answer.type === 'refusal') return true;
       if (answer.type === 'multi') {
         return Object.values(answer.probabilities).some((p) => Math.max(p, 1 - p) < policy.minConfidence);
       }
@@ -946,7 +1024,7 @@ function checkComplete(response: ProviderResponse, chunk: PreparedRequest, targe
       retryable: true,
     });
   }
-  const missing = chunk.questions.filter(([id]) => !(id in response.answers)).map(([id]) => id);
+  const missing = chunk.questions.filter(([id]) => !Object.hasOwn(response.answers, id)).map(([id]) => id);
   if (missing.length) {
     throw new DecisionError({
       code: 'invalid_response',
@@ -976,7 +1054,7 @@ function mergeResponses(responses: ProviderResponse[]): {
   const requestIds: string[] = [];
   const warnings: string[] = [];
   for (const r of responses) {
-    Object.assign(answers, r.answers);
+    for (const [id, a] of Object.entries(r.answers)) answers[id] = a;
     model ??= r.model;
     add('inputTokens', r.usage?.inputTokens);
     add('outputTokens', r.usage?.outputTokens);
@@ -1019,6 +1097,31 @@ function firstMeaningful(settled: PromiseSettledResult<void>[], fallback: unknow
   return fallback;
 }
 
+/** Settles with `promise`, or rejects with the signal's reason as soon as it aborts. */
+function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(abortReason(signal));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      promise.catch(() => {}); // the provider may still reject later; nobody is listening
+      reject(abortReason(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Combines abort signals; `dispose` detaches listeners. */
 function anySignal(signals: ReadonlyArray<AbortSignal | undefined>): { signal: AbortSignal; dispose: () => void } {
   const controller = new AbortController();
@@ -1037,35 +1140,53 @@ function anySignal(signals: ReadonlyArray<AbortSignal | undefined>): { signal: A
   return { signal: controller.signal, dispose: () => listeners.forEach((off) => off()) };
 }
 
-function dedupe(targets: ResolvedTarget[]): ResolvedTarget[] {
-  const seen = new Set<string>();
-  return targets.filter((t) => {
-    const key = `${t.provider}/${t.model ?? ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
 
 function stripUndefined<T extends object>(value: T | undefined): Partial<T> {
   if (!value) return {};
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
+/** Positive number (Infinity allowed: no limit). */
+function positive(name: string, v: number | undefined, allowUndefined = false): void {
+  if (v === undefined && allowUndefined) return;
+  if (typeof v !== 'number' || !(v > 0)) throw configError(`${name} must be a positive number`);
+}
+
+function validateCallOptions(o: DecideOptions): void {
+  positive('timeoutMs', o.timeoutMs, true);
+  positive('attemptTimeoutMs', o.attemptTimeoutMs, true);
+  if (o.retry) validateRetry(resolveRetryPolicy(o.retry));
+  if (o.hedge) validateHedge(o.hedge);
+  if (typeof o.escalate === 'object') validateEscalate(o.escalate);
+}
+
+function validateRetry(r: RetryPolicy): void {
+  if (!Number.isInteger(r.maxRetries) || r.maxRetries < 0) throw configError('retry.maxRetries must be a non-negative integer');
+  for (const key of ['initialDelayMs', 'maxDelayMs', 'maxRetryAfterMs'] as const) {
+    if (typeof r[key] !== 'number' || Number.isNaN(r[key]) || r[key] < 0) throw configError(`retry.${key} must be a non-negative number`);
+  }
+  if (!(r.multiplier >= 1)) throw configError('retry.multiplier must be >= 1');
+}
+
+function validateHedge(h: HedgePolicy): void {
+  if (!(typeof h.afterMs === 'number' && h.afterMs >= 0 && Number.isFinite(h.afterMs))) {
+    throw configError('hedge.afterMs must be a non-negative finite number');
+  }
+  if (h.maxParallel !== undefined && !(Number.isInteger(h.maxParallel) && h.maxParallel >= 1)) {
+    throw configError('hedge.maxParallel must be a positive integer');
+  }
+}
+
+function validateEscalate(e: { minConfidence: number }): void {
+  if (!(e.minConfidence >= 0 && e.minConfidence <= 1)) throw configError('escalate.minConfidence must be within [0, 1]');
+}
+
 function validateSettings(s: DecisionClientSettings): void {
-  const positive = (name: string, v: number | undefined, allowUndefined = false) => {
-    if (v === undefined && allowUndefined) return;
-    if (typeof v !== 'number' || !(v > 0)) throw configError(`${name} must be a positive number`);
-  };
   positive('timeoutMs', s.timeoutMs, true);
   positive('attemptTimeoutMs', s.attemptTimeoutMs);
   positive('maxConcurrentChunks', s.maxConcurrentChunks);
-  if (!Number.isInteger(s.retry.maxRetries) || s.retry.maxRetries < 0) throw configError('retry.maxRetries must be a non-negative integer');
+  validateRetry(s.retry);
   if (!(s.circuitBreaker.failureThreshold >= 1)) throw configError('circuitBreaker.failureThreshold must be >= 1');
-  if (s.hedge !== undefined && !(typeof s.hedge.afterMs === 'number' && s.hedge.afterMs >= 0)) {
-    throw configError('hedge.afterMs must be a non-negative number');
-  }
-  if (typeof s.escalate === 'object' && !(s.escalate.minConfidence >= 0 && s.escalate.minConfidence <= 1)) {
-    throw configError('escalate.minConfidence must be within [0, 1]');
-  }
+  if (s.hedge !== undefined) validateHedge(s.hedge);
+  if (typeof s.escalate === 'object') validateEscalate(s.escalate);
 }

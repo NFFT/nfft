@@ -19,8 +19,14 @@ function bad(ctx: FinalizeContext, message: string): DecisionError {
     message: `${ctx.provider}: ${message}`,
     provider: ctx.provider,
     model: ctx.model,
-    retryable: true,
+    // Deterministic for this response; the next target is the better bet.
+    retryable: false,
   });
+}
+
+/** Own-property lookup: ids and option values are user data and may shadow Object.prototype keys. */
+function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 function probability(ctx: FinalizeContext, value: unknown, where: string): number {
@@ -65,7 +71,7 @@ export function finalizeAnswers(
       const probabilities: Record<string, number> = {};
       let refused: string | undefined;
       for (const [subId, value] of item.parts) {
-        const sub = raw[subId];
+        const sub = own(raw, subId);
         if (!sub) throw bad(ctx, `missing answer for question "${item.id}" option "${value}"`);
         if (sub.type === 'refusal') {
           refused = sub.reason ?? '';
@@ -86,7 +92,7 @@ export function finalizeAnswers(
       continue;
     }
 
-    const answer = raw[item.id];
+    const answer = own(raw, item.id);
     if (!answer) throw bad(ctx, `missing answer for question "${item.id}"`);
     if (answer.type === 'refusal') {
       refuse(item.id, answer.reason);
@@ -112,7 +118,7 @@ export function finalizeAnswers(
       const probabilities: Record<string, number> = {};
       let present = 0;
       for (const value of options) {
-        const p = answer.probabilities[value];
+        const p = own(answer.probabilities, value);
         if (p === undefined) {
           probabilities[value] = 0;
         } else {
@@ -122,6 +128,9 @@ export function finalizeAnswers(
       }
       const unknown = Object.keys(answer.probabilities).filter((k) => !known.has(k));
       if (unknown.length) ctx.warnings.push(`question "${item.id}": ignored unknown options ${unknown.map((u) => JSON.stringify(u)).join(', ')}`);
+      if (present > 0 && options.every((v) => probabilities[v] === 0)) {
+        throw bad(ctx, `question "${item.id}": choice distribution is empty`);
+      }
       if (present === 0) {
         // Some servers only report the winner; accept it as a point mass.
         if (answer.choice !== undefined && known.has(answer.choice)) {
