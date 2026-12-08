@@ -125,6 +125,13 @@ describe('AllTargetsFailedError', () => {
     expect(new AllTargetsFailedError([]).lastError).toBeUndefined();
   });
 
+  it('hasCode tells whether any attempt failed with a code, ignoring successful attempts', () => {
+    const error = new AllTargetsFailedError([attempt('a', 1), attempt('b', 1, err('circuit_open'), { skipped: true }), attempt('c', 1, err('server'))]);
+    expect(error.hasCode('circuit_open')).toBe(true);
+    expect(error.hasCode('server')).toBe(true);
+    expect(error.hasCode('authentication')).toBe(false);
+  });
+
   it('serialises a flat attempt trail with only code and message of each error', () => {
     const json = new AllTargetsFailedError([attempt('a', 1, err('server', 'boom')), attempt('b', 1)]).toJSON();
     expect(json.attempts).toStrictEqual([

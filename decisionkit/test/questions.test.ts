@@ -459,3 +459,18 @@ describe('chunkQuestions', () => {
     expect(idsOf(chunkQuestions(prepared, 1))).toEqual([['a'], ['m[0]'], ['m[1]']]);
   });
 });
+
+describe('media parts with an empty data or url', () => {
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  it('an inline image with url: "" is treated as inline (not refused as a URL)', () => {
+    const prepared = prepareRequest([{ type: 'image', data: PNG, url: '', mimeType: 'image/png' }], { a: q.boolean('?') });
+    expect(prepared.request.input).toEqual([{ type: 'image', data: PNG, mimeType: 'image/png' }]);
+    expect(checkLimits(prepared, { ...MOCK_LIMITS, mediaUrls: false })).toBeUndefined();
+  });
+
+  it('a URL image with data: "" keeps the URL and sends no empty inline data', () => {
+    const { request } = prepareRequest([{ type: 'image', data: '', url: 'https://example.com/cat.png' }], { a: q.boolean('?') });
+    expect(request.input).toEqual([{ type: 'image', url: 'https://example.com/cat.png' }]);
+  });
+});

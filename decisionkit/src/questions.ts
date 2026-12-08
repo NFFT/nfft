@@ -144,7 +144,9 @@ function normalizeInput(input: DecisionInput): InputPart[] {
         const hasData = part.data !== undefined && part.data !== '';
         const hasUrl = typeof part.url === 'string' && part.url !== '';
         if (hasData === hasUrl) throw invalid(`input[${i}]: ${part.type} part needs exactly one of \`data\` or \`url\``);
-        return part;
+        // Drop the empty one, so adapters and limit checks see exactly one source.
+        const { data, url, ...rest } = part;
+        return hasData ? { ...rest, data: data! } : { ...rest, url: url! };
       }
       default:
         throw invalid(`input[${i}]: unknown part type ${JSON.stringify((part as { type?: unknown })?.type)}`);
