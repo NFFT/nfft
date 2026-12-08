@@ -92,6 +92,31 @@ describe('environment and keys', () => {
 describe('buildHeaders', () => {
   const ctx = { provider: 'p', model: 'm' };
 
+  it('a key function that throws is an authentication error naming the provider, not a network error', async () => {
+    const vaultDown = new Error('vault unreachable');
+    const failing = buildHeaders(ctx, {}, undefined, {
+      header: 'authorization',
+      source: async () => {
+        throw vaultDown;
+      },
+      envNames: [],
+      required: true,
+    });
+    await expect(failing).rejects.toMatchObject({
+      code: 'authentication',
+      retryable: false,
+      provider: 'p',
+      model: 'm',
+      cause: vaultDown,
+      message: 'The `apiKey` function of provider "p" threw: vault unreachable',
+    });
+    // A DecisionError from the function is passed through as is.
+    const own = new DecisionError({ code: 'rate_limited', message: 'token service busy', retryable: true });
+    await expect(
+      buildHeaders(ctx, {}, undefined, { header: 'authorization', source: () => Promise.reject(own), envNames: [], required: true }),
+    ).rejects.toBe(own);
+  });
+
   it('puts the formatted key under the lower-cased auth header; caller headers are lower-cased and win', async () => {
     const headers = await buildHeaders(ctx, { 'X-Base': 'b', Accept: 'x' }, { 'X-Trace': 't', ACCEPT: 'y' }, {
       header: 'X-Goog-Api-Key',

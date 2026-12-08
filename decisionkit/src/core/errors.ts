@@ -127,7 +127,7 @@ export class DecisionError extends Error {
 
 /** One attempt against one target, as recorded by the router. */
 export interface AttemptRecord {
-  /** Target label, e.g. `"gemini:gemini-decision-1"`. */
+  /** Target label, e.g. `"gemini/gemini-decision-1"`. */
   target: string;
   provider: string;
   model: string;

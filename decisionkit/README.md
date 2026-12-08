@@ -85,10 +85,16 @@ cd ../your-app && npm install ../decisionkit       # or: pnpm add file:../decisi
 
 3. Or copy `src/` into your project: the sources are plain TypeScript (strict,
    ESM, `.js` import suffixes for NodeNext/Bundler resolution), no build step.
-   They use `fetch`/`AbortSignal` types, so your tsconfig needs `"lib": [..., "DOM"]`
-   or `"types": ["node"]`.
 
-Two entry points: `decisionkit` and `decisionkit/testing` (mock provider).
+The types use `fetch`/`AbortSignal`/`Response`, so your tsconfig needs
+`"lib": [..., "DOM"]` or `"types": ["node"]` (also for the built `.d.ts`
+unless `skipLibCheck` is on). Two entry points: `decisionkit` and
+`decisionkit/testing` (mock provider). The package is ESM; a CommonJS project
+can use it on Node ≥ 22 (`require(esm)`) with `"module": "nodenext"`.
+
+When you re-pack an updated copy without changing `version`, install the
+tarball again explicitly (`npm install ../decisionkit/decisionkit-0.1.0.tgz`):
+a plain `npm install` keeps the cached copy of the same version.
 
 ---
 
@@ -131,7 +137,9 @@ q.score('Severity', ['cosmetic', { label: 'functional', description: 'feature br
 - `multi` has no native wire type anywhere; the library asks one yes/no
   question per option and assembles the result. `selected` is sorted by
   probability.
-- Use `client.ask(input, question)` to get one answer directly.
+- Use `client.ask(input, question)` to get one answer directly. It never
+  returns a refusal (a refusal falls back, whatever `allowRefusals` says);
+  use `decide` for that.
 
 ---
 
@@ -169,7 +177,16 @@ the answers are reassembled.
 
 Declare providers under any name you like; `type` picks the protocol or preset.
 Keys come from `apiKey` (a string or a function, sync or async, for rotation)
-or the conventional environment variable.
+or the conventional environment variable. A key function that throws (say,
+the vault is down) fails that target with `authentication`, naming the cause.
+
+When the providers object is declared on its own, keep the `type` literals
+with `satisfies` (a plain object literal widens `'ollama'` to `string`):
+
+```ts
+import type { ProviderConfig } from 'decisionkit';
+const providers = { local: { type: 'ollama', defaultModel: 'nimble' } } satisfies Record<string, ProviderConfig>;
+```
 
 | `type` | Service | Default endpoint | Default model | Key (env) |
 |---|---|---|---|---|
@@ -191,6 +208,11 @@ variables only with `requireApiKey: true`, so a key meant for one machine is
 never sent to another; an explicit `apiKey` is always used. A caller-supplied
 `Authorization` header (or `x-goog-api-key` for Gemini) in `headers` replaces
 the configured key entirely, e.g. for a gateway with its own auth.
+
+`gemini` and `openai` follow their official SDKs: the environment key is sent
+to whatever `baseUrl` you configure. When pointing them at a gateway or a
+local server, pass `apiKey` explicitly (or `compat: 'vllm'` for local
+OpenAI-style servers, which never reads `OPENAI_API_KEY`).
 
 **Which API do local servers speak?** All of the local servers above implement
 TypeSafe's Jev request/response format at `POST /v1/systemone` — it is the
@@ -255,9 +277,9 @@ createDecisionClient({
   routes: { cheap: ['local', 'jev'], careful: ['gemini', 'openai'] }, // named routes
   retry: { maxRetries: 2, initialDelayMs: 250, maxDelayMs: 8000, multiplier: 2,
            jitter: 'full', maxRetryAfterMs: 20000 },                    // defaults shown
-  circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 30000 },
+  circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 30000 }, // see below
   attemptTimeoutMs: 15000,   // per HTTP attempt (Infinity: none)
-  timeoutMs: 60000,          // whole call, across retries and fallbacks (Infinity: none)
+  timeoutMs: 60000,          // whole call, across retries and fallbacks (Infinity: none; undefined: default)
   fallbackOn: undefined,     // default: every error except a caller abort; or a list of codes / (error) => boolean
   maxConcurrentChunks: 4,
   hedge: undefined,          // e.g. { afterMs: 800 }, see below
@@ -267,8 +289,23 @@ createDecisionClient({
 
 Per call, override any of these: `decide(request, { route: 'cheap', signal,
 timeoutMs, attemptTimeoutMs, retry, escalate, hedge, allowRefusals })`
-(`escalate: false` / `hedge: false` switch them off for one call). Invalid
-values throw a `configuration` error before any request is sent.
+(`escalate: false` / `hedge: false` switch them off for one call; an
+`undefined` field means the client's setting). Invalid values throw a
+`configuration` error before any request is sent.
+
+If you keep options in a variable, write `const opts = { … } satisfies
+DecideOptions` rather than `const opts: DecideOptions`: with the annotation
+`allowRefusals` is `boolean | undefined`, so the answers are typed as possibly
+refused.
+
+**Circuit breakers** are per target (`provider/model`) and shared by all calls.
+`failureThreshold` counts consecutive *failed target runs* (after its
+retries), not HTTP requests: with `maxRetries: 2`, five failed calls are 15
+failed requests. Only failures that say something about the target count
+(retryable errors, `authentication`, `permission`, `quota_exceeded`,
+`not_found`, malformed answers); a bad request does not. After `cooldownMs`
+one probe call is let through while other calls keep skipping the target; its
+success closes the circuit, its failure re-opens it.
 
 A provider that ignores its abort signal cannot stall a call: every attempt is
 raced against its timeout. A timeout raised by your own `fetch` (for example
@@ -529,7 +566,9 @@ const inHouse: DecisionProvider = {
 createDecisionClient({ providers: { inhouse: inHouse, gemini: { type: 'gemini' } }, route: ['inhouse', 'gemini'] });
 ```
 
-Throw `DecisionError`s from `decide` to control retry/fallback behaviour. The
+Throw `DecisionError`s from `decide` to control retry/fallback behaviour; any
+other exception (including a bug such as a `TypeError`) is treated like a
+failed `fetch`: a retryable `network` error with the original as `cause`. The
 client handles chunking, argmax, confidence and validation.
 
 ---

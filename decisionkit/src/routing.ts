@@ -10,11 +10,12 @@ export type TargetSpec = string | TargetConfig;
 
 export interface TargetConfig {
   provider: string;
-  model?: string;
+  /** Model id; `undefined` means the provider's default model. */
+  model?: string | undefined;
   /** Per-target retry overrides (merged over the client's policy). */
-  retry?: Partial<RetryPolicy>;
+  retry?: Partial<RetryPolicy> | undefined;
   /** Per-target attempt timeout. */
-  attemptTimeoutMs?: number;
+  attemptTimeoutMs?: number | undefined;
 }
 
 /** An ordered list of targets: the first is the primary, the rest are fallbacks. */

@@ -46,3 +46,17 @@ cat > tsconfig.json <<'JSON'
 JSON
 node_modules/typescript/bin/tsc -p tsconfig.json
 node out/app.js
+
+# The same types under Bundler resolution (extensionless consumers, Vite, etc.).
+cat > tsconfig.bundler.json <<'JSON'
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
+    "strict": true, "exactOptionalPropertyTypes": true, "skipLibCheck": false,
+    "lib": ["ES2023", "DOM"], "types": [], "noEmit": true
+  },
+  "files": ["app.ts"]
+}
+JSON
+node_modules/typescript/bin/tsc -p tsconfig.bundler.json
+echo 'ok types (NodeNext, Bundler)'

@@ -21,7 +21,7 @@ export {
 
 export { q, multiOptionInstructions } from './questions.js';
 
-export { parseRoute, parseTarget, formatTarget, type RouteSpec, type TargetConfig, type TargetSpec } from './routing.js';
+export { parseRoute, parseTarget, formatTarget, type ResolvedTarget, type RouteSpec, type TargetConfig, type TargetSpec } from './routing.js';
 
 export type {
   Answer,
@@ -59,16 +59,19 @@ export {
   isDecisionError,
   type AttemptRecord,
   type DecisionErrorCode,
+  type DecisionErrorOptions,
 } from './core/errors.js';
 
 export type {
   AttemptEvent,
   AttemptFailedEvent,
+  CallContext,
   DecisionHooks,
   EscalationEvent,
   FailureEvent,
   FallbackEvent,
   HedgeEvent,
+  HookErrorHandler,
   SuccessEvent,
   TargetInfo,
   TargetSkippedEvent,
@@ -77,7 +80,7 @@ export type {
 export { DEFAULT_RETRY_POLICY, type RetryPolicy } from './core/retry.js';
 export { DEFAULT_CIRCUIT_POLICY, type CircuitBreakerPolicy, type CircuitSnapshot, type CircuitState } from './core/circuit.js';
 export type { FetchLike } from './core/http.js';
-export type { Clock } from './core/runtime.js';
+export type { Clock, RandomSource } from './core/runtime.js';
 
 export { createProvider, isDecisionProvider, PROVIDER_TYPES, type ProviderConfig, type ProviderType } from './providers/index.js';
 export { createOpenAIProvider, type OpenAIProviderOptions } from './providers/openai.js';

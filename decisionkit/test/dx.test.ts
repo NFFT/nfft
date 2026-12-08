@@ -296,3 +296,16 @@ describe('an undefined option means its default', () => {
     expect(client.status().settings.timeoutMs).toBe(60_000);
   });
 });
+
+describe('types accept what dynamic code produces', () => {
+  it('optional call and target fields take undefined (exactOptionalPropertyTypes), routes take string[]', async () => {
+    const maybeSignal: AbortSignal | undefined = undefined;
+    const maybeModel: string | undefined = undefined;
+    const fromConfig: string[] = JSON.parse('["p", "p/m2"]') as string[];
+    const client = createDecisionClient({ providers: { p: createMockProvider({ name: 'p' }) }, route: fromConfig });
+    client.setPrimary({ provider: 'p', model: maybeModel, attemptTimeoutMs: undefined });
+    const result = await client.decide(request, { signal: maybeSignal, timeoutMs: undefined, route: undefined, requestId: undefined });
+    expectTypeOf(result.answers.damaged.probability).toEqualTypeOf<number>();
+    expect(result.target).toBe('p/mock-model');
+  });
+});

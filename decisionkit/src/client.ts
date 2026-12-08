@@ -117,20 +117,21 @@ export interface DecisionClientConfig<Refusals extends boolean = false> {
   random?: RandomSource;
 }
 
+/** Per-call options. Every field may be `undefined`, which means "use the client's setting". */
 export interface DecideOptions {
   /** A route name, a target list, or a `"provider/model, ..."` string. */
-  route?: RouteSpec;
-  signal?: AbortSignal;
-  timeoutMs?: number;
-  attemptTimeoutMs?: number;
-  retry?: Partial<RetryPolicy>;
-  escalate?: EscalationPolicy | false;
-  hedge?: HedgePolicy | false;
-  allowRefusals?: boolean;
+  route?: RouteSpec | undefined;
+  signal?: AbortSignal | undefined;
+  timeoutMs?: number | undefined;
+  attemptTimeoutMs?: number | undefined;
+  retry?: Partial<RetryPolicy> | undefined;
+  escalate?: EscalationPolicy | false | undefined;
+  hedge?: HedgePolicy | false | undefined;
+  allowRefusals?: boolean | undefined;
   /** Id for this call, passed to every hook event and returned on the result. Default: generated. */
-  requestId?: string;
+  requestId?: string | undefined;
   /** Free-form context (tenant, trace id, ...) passed to every hook event of this call. */
-  metadata?: Readonly<Record<string, unknown>>;
+  metadata?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface TargetStatus {
@@ -285,7 +286,11 @@ export class DecisionClient<Refusals extends boolean = false> {
     return result as unknown as DecisionResult<Q, AnswersFor<Q>>;
   }
 
-  /** Asks a single question and returns just its answer. */
+  /**
+   * Asks a single question and returns just its answer. A refusal is never
+   * returned here, even on a client created with `allowRefusals: true`: it
+   * counts as a failure and falls back (use `decide` to receive refusals).
+   */
   async ask<const Qn extends Question>(
     input: DecisionInput,
     question: Qn,

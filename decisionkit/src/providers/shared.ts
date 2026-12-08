@@ -84,7 +84,21 @@ export async function buildHeaders(
   const authNames = (auth.callerAuthHeaders ?? [auth.header]).map((n) => n.toLowerCase());
   const headers = lowercaseHeaders(base);
   if (!authNames.some((n) => Object.hasOwn(callerHeaders, n))) {
-    const key = await resolveKey(auth.source, auth.envNames);
+    let key: string | undefined;
+    try {
+      key = await resolveKey(auth.source, auth.envNames);
+    } catch (error) {
+      if (error instanceof DecisionError) throw error;
+      // A key function failing (a vault or token service down) is not a
+      // network error of the provider: report it as what it is.
+      throw new DecisionError({
+        code: 'authentication',
+        message: `The \`${auth.option ?? 'apiKey'}\` function of provider "${ctx.provider}" threw: ${error instanceof Error ? error.message : String(error)}`,
+        provider: ctx.provider,
+        model: ctx.model,
+        cause: error,
+      });
+    }
     if (key !== undefined) headers[auth.header.toLowerCase()] = auth.format ? auth.format(key) : key;
     else if (auth.required) throw missingKeyError(ctx.provider, ctx.model, auth.envNames, auth.option);
   }
