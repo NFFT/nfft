@@ -473,4 +473,12 @@ describe('media parts with an empty data or url', () => {
     const { request } = prepareRequest([{ type: 'image', data: '', url: 'https://example.com/cat.png' }], { a: q.boolean('?') });
     expect(request.input).toEqual([{ type: 'image', url: 'https://example.com/cat.png' }]);
   });
+
+  it('empty bytes count as absent like an empty string', () => {
+    const { request } = prepareRequest([{ type: 'image', data: new Uint8Array(0), url: 'https://example.com/cat.png' }], {
+      a: q.boolean('?'),
+    });
+    expect(request.input).toEqual([{ type: 'image', url: 'https://example.com/cat.png' }]);
+    expect(() => prepareRequest([{ type: 'image', data: new Uint8Array(0) }], { a: q.boolean('?') })).toThrow(/exactly one/);
+  });
 });
