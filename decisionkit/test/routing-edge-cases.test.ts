@@ -101,8 +101,16 @@ describe('timeouts and deadlines', () => {
     expect(result.attempts[0]).toMatchObject({ target: 'primary/mock-model', error: { code: 'timeout' } });
   });
 
-  it('a hung half-open probe is released, so the circuit can recover', async () => {
-    const primary = createMockProvider({ failures: ['server'] });
+  it('a half-open probe that hangs and ignores its signal times out and re-opens the circuit', async () => {
+    // Fails once (opening the circuit), then hangs forever, deaf to aborts.
+    let calls = 0;
+    const primary = createMockProvider({
+      name: 'primary',
+      respond: () => {
+        if (calls++ === 0) throw new DecisionError({ code: 'server', message: 'down', retryable: true });
+        return new Promise(() => {});
+      },
+    });
     const backup = createMockProvider({ respond: spam(0.7) });
     const { client, clock } = setup(
       { primary, backup },
@@ -110,15 +118,16 @@ describe('timeouts and deadlines', () => {
     );
     await client.decide(request); // opens primary's circuit
     await clock.advance(1_000);
+    expect(client.status().targets[0]!.circuit.state).toBe('half_open');
 
-    // The probe hangs and ignores its signal.
-    const probe = deaf('primary');
-    client.updateProvider('primary', probe);
-    client.configure({ circuitBreaker: { failureThreshold: 1, cooldownMs: 1_000 } });
     const pending = client.decide(request);
     await clock.advance(100);
     expect((await pending).provider).toBe('backup');
-    expect(probe.calls).toHaveLength(1);
+    expect(primary.calls).toHaveLength(2); // the probe was sent
+    expect(client.status().targets[0]!.circuit.state).toBe('open'); // and its slot is not stuck
+
+    await clock.advance(1_000);
+    expect(client.status().targets[0]!.circuit.state).toBe('half_open');
   });
 
   it('timeoutMs: Infinity means no overall deadline (no 1 ms timer overflow)', async () => {
