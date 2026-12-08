@@ -599,6 +599,9 @@ export class DecisionClient<Refusals extends boolean = false> {
         deadlineAt,
         inflight,
       })
+        // runTarget is not supposed to throw; if it does (a bug, or a custom
+        // provider misbehaving in an unguarded spot) treat it as a target failure.
+        .catch((thrown: unknown): TargetOutcome => ({ ok: false, skipped: false, error: toDecisionError(thrown) }))
         .then((outcome) => ({ kind: 'settled' as const, index, outcome }))
         .finally(() => linked.dispose());
       running.set(index, { abort, promise });
@@ -640,10 +643,15 @@ export class DecisionClient<Refusals extends boolean = false> {
       return finish(result, index, record?.attempt ?? 1, record?.durationMs ?? 0);
     };
 
+    // A target failed with an error that must not fall back: launch nothing
+    // more, but let targets already running (hedges) still answer.
+    let terminal: DecisionError | undefined;
+
     try {
       launch();
       while (running.size > 0) {
-        const canHedge = hedge !== undefined && running.size < maxParallel && this.nextEnabled(targets, nextIndex) !== undefined;
+        const canHedge =
+          hedge !== undefined && !terminal && running.size < maxParallel && this.nextEnabled(targets, nextIndex) !== undefined;
         let cancelHedgeTimer = (): void => {};
         const contenders: Array<Promise<Settled>> = [...running.values()].map((r) => r.promise);
         if (canHedge) {
@@ -660,17 +668,19 @@ export class DecisionClient<Refusals extends boolean = false> {
         const stop = interrupted();
         if (stop) {
           // A second opinion that runs out of time keeps the first answer; a caller abort does not.
-          if (escalated && stop.code === 'timeout') return finishEscalated();
           cancelRunning(stop);
+          if (escalated && stop.code === 'timeout') return finishEscalated();
           return fail(stop);
         }
 
         if (settled.kind === 'hedge') {
+          // Targets may have been disabled while the timer ran.
+          const to = this.nextEnabled(targets, nextIndex);
+          if (!to) continue;
           const from = [...running.keys()].map((i) => this.info(targets[i]!));
-          const to = this.nextEnabled(targets, nextIndex)!;
-          // Skip disabled targets so the hedge goes to a usable one.
-          while (nextIndex < targets.length && this.isDisabled(targets[nextIndex]!)) nextIndex++;
           emit(this.hooks, 'onHedge', { requestId, from, to: this.info(to) });
+          // Disabled targets in between are launched too: they are skipped
+          // (and recorded) like in a sequential call, and hand over at once.
           launch();
           continue;
         }
@@ -681,12 +691,16 @@ export class DecisionClient<Refusals extends boolean = false> {
         if (outcome.ok) {
           const result = { ...outcome.result, attempts, durationMs: this.clock.now() - started };
           const next = this.nextEnabled(targets, nextIndex);
-          if (escalate && (next || running.size > 0) && shouldEscalate(escalate, result)) {
-            const last = [...attempts].reverse().find((a) => a.target === result.target && !a.error);
-            if (last) last.escalated = true;
-            emit(this.hooks, 'onEscalate', { requestId, from: info(result), ...(next && { to: this.info(next) }) });
+          const later = [...running.keys()].filter((i) => i > index).sort((x, y) => x - y)[0];
+          if (escalate && !terminal && (next || later !== undefined) && shouldEscalate(escalate, result)) {
+            for (const a of attempts) if (a.target === result.target && !a.error) a.escalated = true;
+            // The second opinion comes from a later target already running (a
+            // hedge), or from the next one, started now.
+            const launchNow = later === undefined && next !== undefined && running.size < maxParallel;
+            const to = later !== undefined ? targets[later] : launchNow ? next : undefined;
+            emit(this.hooks, 'onEscalate', { requestId, from: info(result), ...(to && { to: this.info(to) }) });
             if (!escalated || index > escalated.index) escalated = { index, result };
-            if (running.size === 0) launch();
+            if (launchNow) launch();
             continue;
           }
           return finish(result, index, outcome.attempt, outcome.durationMs);
@@ -694,9 +708,16 @@ export class DecisionClient<Refusals extends boolean = false> {
 
         const error = outcome.error;
         if (!outcome.skipped && !this.shouldFallback(error, settings)) {
+          terminal ??= error;
+          // Hedging must not lose an answer the sequential call would get.
+          if (running.size > 0) continue;
           if (escalated) return finishEscalated();
-          cancelRunning(`${this.label(targets[index]!)} failed with ${error.code}`);
-          return fail(error);
+          return fail(terminal);
+        }
+        if (terminal) {
+          if (running.size > 0) continue;
+          if (escalated) return finishEscalated();
+          return fail(terminal);
         }
         if (running.size < maxParallel) {
           const next = this.nextEnabled(targets, nextIndex);
@@ -753,12 +774,15 @@ export class DecisionClient<Refusals extends boolean = false> {
     if (!model) return skip('configuration', `no model given for ${target.provider} and it has no default model`);
 
     let limits;
+    let problem: string | undefined;
+    let chunks: PreparedRequest[];
     try {
       limits = provider.limits(model);
+      problem = checkLimits(run.prepared, limits);
+      chunks = chunkQuestions(run.prepared, Math.max(1, limits.maxQuestions));
     } catch (error) {
-      return skip('configuration', `limits() failed: ${error instanceof Error ? error.message : String(error)}`);
+      return skip('configuration', `limits() failed or returned invalid limits: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const problem = checkLimits(run.prepared, limits);
     if (problem) return skip('unsupported', `${label} cannot serve this request: ${problem}`);
 
     const breaker = this.circuitFor(label);
@@ -768,11 +792,11 @@ export class DecisionClient<Refusals extends boolean = false> {
       return skip('circuit_open', `circuit for ${label} is open${snap.retryAt !== undefined ? ` until t=${snap.retryAt}` : ''}`);
     }
 
-    const chunks = chunkQuestions(run.prepared, Math.max(1, limits.maxQuestions));
     const targetAbort = new AbortController();
     const linked = anySignal([run.signal, targetAbort.signal]);
     const started = this.clock.now();
     const firstRecord = attempts.length;
+    let roundTripsDone = false;
     try {
       const responses = await mapLimit(chunks, run.maxConcurrentChunks, async (chunk, chunkIndex) => {
         try {
@@ -782,6 +806,7 @@ export class DecisionClient<Refusals extends boolean = false> {
           throw error;
         }
       });
+      roundTripsDone = true;
       const merged = mergeResponses(responses);
       const warnings = [...merged.warnings];
       const { answers, refusals } = finalizeAnswers(run.prepared.plan, merged.answers, {
@@ -814,11 +839,16 @@ export class DecisionClient<Refusals extends boolean = false> {
       const error = run.interrupted() ?? toDecisionError(thrown, { provider: target.provider, model });
       if (error.code === 'aborted' || (error.code === 'timeout' && run.interrupted())) breaker.release(permit);
       else breaker.recordFailure(error);
-      // Errors raised after a successful round-trip (e.g. finalization) belong to that attempt.
       if (!attempts.some((a) => a.error === error)) {
         const own = attempts.slice(firstRecord).reverse().find((a) => a.target === label && !a.error);
-        if (own) own.error = error;
-        else attempts.push({ target: label, provider: target.provider, model, attempt: 0, durationMs: this.clock.now() - started, error });
+        if (roundTripsDone && own) {
+          // Raised after every round-trip succeeded (finalization): it belongs to the last attempt.
+          own.error = error;
+        } else if (!(error.code === 'aborted' || error === run.interrupted())) {
+          // Not tied to an attempt. Cancellations while no attempt was in
+          // flight (e.g. during a backoff) need no record of their own.
+          attempts.push({ target: label, provider: target.provider, model, attempt: 0, durationMs: this.clock.now() - started, error });
+        }
       }
       return { ok: false, skipped: false, error };
     } finally {

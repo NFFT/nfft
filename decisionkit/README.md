@@ -277,7 +277,11 @@ when the running target has not answered after `afterMs` the next target is
 started *in parallel*; the first good answer wins and the others are cancelled
 (recorded in `attempts` as `aborted`; cancellations never count against a
 circuit). A target that fails outright hands over immediately, as without
-hedging. `maxParallel` (default 2) caps the targets in flight. Hedging costs
+hedging. `maxParallel` (default 2) caps the targets in flight. An error that
+must not fall back (see `fallbackOn`) stops further launches, but a target
+that is already running may still answer, so hedging never loses an answer
+the sequential call would have returned. With escalation, a hedge target that
+is already running gives the second opinion. Hedging costs
 extra calls, so set `afterMs` around your primary's p95 latency.
 
 ```ts

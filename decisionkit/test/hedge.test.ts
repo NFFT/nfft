@@ -174,3 +174,156 @@ describe('hedged requests', () => {
     expect((await second).provider).toBe('a');
   });
 });
+
+describe('hedging edge cases', () => {
+  it('a target disabled while the hedge timer runs is not hedged to; the call keeps waiting', async () => {
+    const a = controllable('a', 0.9);
+    const b = controllable('b', 0.2);
+    const { client, clock, events } = setup({ a: a.provider, b: b.provider });
+
+    const pending = client.decide(request);
+    await clock.advance(50);
+    client.disable('b');
+    await clock.advance(50);
+    a.pending[0]!.resolve();
+
+    expect((await pending).provider).toBe('a');
+    expect(b.provider.calls).toHaveLength(0);
+    expect(events).toEqual(['success a/mock-model']);
+  });
+
+  it('a disabled target between the primary and the hedge target is recorded as skipped', async () => {
+    const a = controllable('a', 0.9);
+    const b = controllable('b', 0.5);
+    const c = controllable('c', 0.2);
+    const skipped: string[] = [];
+    const { client, clock, events } = setup({ a: a.provider, b: b.provider, c: c.provider });
+    client.on({ onTargetSkipped: (e) => skipped.push(e.target.label) });
+    client.disable('b');
+
+    const pending = client.decide(request);
+    await clock.advance(100);
+    c.pending[0]!.resolve();
+    const result = await pending;
+
+    expect(result.provider).toBe('c');
+    expect(events[0]).toBe('hedge -> c/mock-model');
+    expect(skipped).toEqual(['b/mock-model']);
+    expect(result.attempts.map((x) => [x.target, x.error?.code])).toEqual([
+      ['b/mock-model', 'configuration'],
+      ['c/mock-model', undefined],
+      ['a/mock-model', 'aborted'],
+    ]);
+  });
+
+  it('a hedge target failing with a non-fallback error does not discard the primary answer', async () => {
+    const a = controllable('a', 0.9);
+    const b = createMockProvider({ name: 'b', failures: ['not_found'] });
+    const c = controllable('c', 0.2);
+    const { client, clock } = setup({ a: a.provider, b, c: c.provider }, { fallbackOn: ['server', 'timeout'] });
+
+    const pending = client.decide(request);
+    await clock.advance(100); // b is hedged and fails with not_found
+    await clock.advance(500); // no further hedging after a terminal error
+    expect(c.provider.calls).toHaveLength(0);
+    a.pending[0]!.resolve();
+
+    expect((await pending).provider).toBe('a');
+  });
+
+  it('the terminal error is thrown once nothing else can answer', async () => {
+    const a = controllable('a', 0.9);
+    const b = createMockProvider({ name: 'b', failures: ['not_found'] });
+    const { client, clock } = setup({ a: a.provider, b }, { fallbackOn: ['timeout'] });
+
+    const pending = client.decide(request);
+    await clock.advance(100);
+    a.pending[0]!.reject(new DecisionError({ code: 'server', message: 'boom' }));
+
+    await expect(pending).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('escalation starts the second opinion at once when a hedge slot is free, and names it', async () => {
+    const a = controllable('a', 0.9);
+    const b = controllable('b', 0.6);
+    const c = controllable('c', 0.95);
+    const escalations: string[] = [];
+    const { client, clock } = setup(
+      { a: a.provider, b: b.provider, c: c.provider },
+      { hedge: { afterMs: 100, maxParallel: 3 }, escalate: { minConfidence: 0.8 } },
+    );
+    client.on({ onEscalate: (e) => escalations.push(`${e.from.label} -> ${e.to?.label}`) });
+
+    const pending = client.decide(request);
+    await clock.advance(100);
+    b.pending[0]!.resolve();
+    await flushMicrotasks();
+
+    expect(c.provider.calls).toHaveLength(1); // no waiting for another hedge timer
+    expect(escalations).toEqual(['b/mock-model -> c/mock-model']);
+    c.pending[0]!.resolve();
+    expect((await pending).provider).toBe('c');
+  });
+
+  it('when the primary escalates while a hedge target runs, that target gives the second opinion', async () => {
+    const a = controllable('a', 0.6);
+    const b = controllable('b', 0.95);
+    const c = controllable('c', 0.9);
+    const escalations: string[] = [];
+    const { client, clock } = setup({ a: a.provider, b: b.provider, c: c.provider }, { escalate: { minConfidence: 0.8 } });
+    client.on({ onEscalate: (e) => escalations.push(`${e.from.label} -> ${e.to?.label}`) });
+
+    const pending = client.decide(request);
+    await clock.advance(100);
+    a.pending[0]!.resolve();
+    await flushMicrotasks();
+    expect(escalations).toEqual(['a/mock-model -> b/mock-model']);
+    expect(c.provider.calls).toHaveLength(0);
+    b.pending[0]!.resolve();
+
+    expect((await pending).provider).toBe('b');
+  });
+
+  it('a provider returning malformed limits is skipped, not a crash', async () => {
+    const broken = createMockProvider({ name: 'broken' });
+    broken.limits = () => ({}) as never;
+    const b = createMockProvider({ name: 'b', respond: () => ({ spam: answer.boolean(0.3) }) });
+    const { client } = setup({ broken, b }, { hedge: undefined });
+
+    const result = await client.decide(request);
+
+    expect(result.provider).toBe('b');
+    expect(result.attempts[0]).toMatchObject({ target: 'broken/mock-model', skipped: true, error: { code: 'configuration' } });
+  });
+
+  it("a chunk's success is not relabelled when the caller aborts during a sibling's backoff", async () => {
+    const primary = createMockProvider({
+      name: 'p',
+      limits: { maxQuestions: 1 },
+      respond: (req) => {
+        if (req.questions[0]![0] === 'b') throw new DecisionError({ code: 'server', message: 'boom' });
+        return {};
+      },
+    });
+    const clock = new ManualClock();
+    clock.autoAdvanceSleeps = false;
+    const client = createDecisionClient({
+      providers: { primary },
+      clock,
+      retry: { maxRetries: 2, initialDelayMs: 1000, jitter: 'none' },
+    });
+    const controller = new AbortController();
+
+    const pending = client.decide({ input: 'x', questions: { a: q.boolean('A?'), b: q.boolean('B?') } }, { signal: controller.signal });
+    await flushMicrotasks();
+    controller.abort();
+    const error = (await pending.catch((e: unknown) => e)) as DecisionError;
+
+    expect(error.code).toBe('aborted');
+    const trail = error.attempts.map((x) => [x.chunk, x.attempt, x.error?.code]);
+    expect(trail.sort((x, y) => Number(x[0]) - Number(y[0]))).toEqual([
+      [0, 1, undefined],
+      [1, 1, 'server'],
+    ]);
+  });
+});
