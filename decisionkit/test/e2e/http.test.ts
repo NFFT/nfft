@@ -198,6 +198,36 @@ describe('e2e over HTTP', () => {
     await expect.poll(() => closedEarly).toBe(1); // the client really hung up
   });
 
+  it('hedges a slow primary: the backup answers, the primary connection is hung up', async () => {
+    on('/v1beta/decisions', async (_q, _b, res) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!res.destroyed) geminiOk(_q, _b, res);
+    });
+    on('/v1/systemone', systemOneOk);
+    const started = Date.now();
+    const result = await client({ hedge: { afterMs: 100 } }).decide({ input, questions });
+    expect(result.provider).toBe('jev');
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(result.attempts.map((a) => [a.target, a.error?.code])).toEqual([
+      ['jev/jev-latest', undefined],
+      ['gemini/gemini-decision-1', 'aborted'],
+    ]);
+    await expect.poll(() => closedEarly).toBe(1);
+  });
+
+  it("a custom fetch's own AbortSignal.timeout() counts as a timeout and falls back", async () => {
+    on('/v1beta/decisions', async (_q, _b, res) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!res.destroyed) geminiOk(_q, _b, res);
+    });
+    on('/v1/systemone', systemOneOk);
+    const fetchWithTimeout: typeof fetch = (url, init) =>
+      fetch(url, { ...init, signal: AbortSignal.any([init!.signal!, AbortSignal.timeout(100)]) });
+    const result = await client({ fetch: fetchWithTimeout, retry: { maxRetries: 0 } }).decide({ input, questions });
+    expect(result.provider).toBe('jev');
+    expect(result.attempts[0]?.error).toMatchObject({ code: 'timeout', retryable: true });
+  });
+
   it('propagates a caller abort over a live connection without falling back', async () => {
     on('/v1beta/decisions', async () => {
       await new Promise((r) => setTimeout(r, 2000));
