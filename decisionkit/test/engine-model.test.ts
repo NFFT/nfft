@@ -204,6 +204,7 @@ interface Observed {
 
 async function run(s: Scenario): Promise<Observed> {
   const clock = new ManualClock(false);
+  const t0 = clock.now();
   const calls: Observed['calls'] = s.targets.map(() => []);
   const questions = Object.fromEntries(Array.from({ length: s.chunks }, (_, c) => [`q${c}`, q.boolean(`Question ${c}?`)]));
   const providers = Object.fromEntries(
@@ -260,11 +261,11 @@ async function run(s: Scenario): Promise<Observed> {
     hooks: {
       onSuccess: () => {
         terminalHooks++;
-        settledAt = clock.now();
+        settledAt = clock.now() - t0;
       },
       onFailure: () => {
         terminalHooks++;
-        settledAt = clock.now();
+        settledAt = clock.now() - t0;
       },
       onHedge: () => void hedges++,
     },

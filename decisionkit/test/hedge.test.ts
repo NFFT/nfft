@@ -305,6 +305,48 @@ describe('hedging edge cases', () => {
     expect(result.escalated).toBe(true);
   });
 
+  it('of several unsure answers, the one furthest along the route is kept, whatever the arrival order', async () => {
+    const a = controllable('a', 0.6);
+    const b = controllable('b', 0.6);
+    const c = controllable('c', 0.65);
+    const { client, clock } = setup(
+      { a: a.provider, b: b.provider, c: c.provider },
+      { hedge: { afterMs: 100, maxParallel: 3 }, escalate: { minConfidence: 0.8 } },
+    );
+
+    const pending = client.decide(request);
+    await clock.advance(200);
+    c.pending[0]!.resolve(); // furthest along, but arrives first
+    await flushMicrotasks();
+    a.pending[0]!.resolve();
+    await flushMicrotasks();
+    b.pending[0]!.reject(new DecisionError({ code: 'server', message: 'boom', retryable: true }));
+
+    // A sequential call would end with c's answer (a escalates, b fails, c is last).
+    expect((await pending).provider).toBe('c');
+  });
+
+  it('an unsure answer recorded after the terminal target does not outrank an earlier one', async () => {
+    const a = controllable('a', 0.6);
+    const b = controllable('b', 0.6);
+    const c = controllable('c', 0.6);
+    const { client, clock } = setup(
+      { a: a.provider, b: b.provider, c: c.provider },
+      { hedge: { afterMs: 100, maxParallel: 3 }, fallbackOn: ['timeout'], escalate: { minConfidence: 0.8 } },
+    );
+
+    const pending = client.decide(request);
+    await clock.advance(200);
+    a.pending[0]!.resolve(); // kept
+    await flushMicrotasks();
+    c.pending[0]!.resolve(); // kept too, for now
+    await flushMicrotasks();
+    b.pending[0]!.reject(new DecisionError({ code: 'content_blocked', message: 'policy' }));
+
+    // b ends the route: c's answer is one a sequential call never gets.
+    expect((await pending).provider).toBe('a');
+  });
+
   it('escalation starts the second opinion at once when a hedge slot is free, and names it', async () => {
     const a = controllable('a', 0.9);
     const b = controllable('b', 0.6);

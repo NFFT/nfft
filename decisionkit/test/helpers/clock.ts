@@ -13,7 +13,7 @@ interface Timer {
  * duration is recorded so tests can assert on backoff behaviour.
  */
 export class ManualClock implements Clock {
-  private time = 0;
+  private time = 1_000_000; // not 0, so "now - started" mistakes show up as wrong durations
   private seq = 0;
   private timers: Timer[] = [];
   readonly sleeps: number[] = [];
