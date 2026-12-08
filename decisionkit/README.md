@@ -10,7 +10,8 @@ input with calibrated probabilities instead of generating text.
   llama.cpp, LM Studio, vLLM, SGLang).
 - **Routing:** a primary provider/model backed by any number of fallbacks,
   with per-target retries (exponential backoff, `Retry-After`/`RetryInfo`),
-  circuit breakers, time budgets, and optional confidence-based escalation.
+  circuit breakers, time budgets, hedged requests for tail latency, and
+  optional confidence-based escalation.
 - **Runtime control:** swap the primary, reorder fallbacks, switch named
   routes, disable a provider, rotate keys, or tune policies — while the app runs.
 - **One answer model:** every provider's response is normalized into the same
@@ -68,17 +69,23 @@ target;                      // 'gemini/gemini-decision-1'
 
 ## Installation
 
-The package has no runtime dependencies. Either install it from this folder:
+The package has no runtime dependencies and is not published to a registry.
+Pick one:
 
 ```sh
-npm install ./decisionkit     # or: pnpm add file:./decisionkit
+# 1. Pack a tarball (builds dist/ via prepack) and install it
+cd decisionkit && npm install && npm pack          # -> decisionkit-0.1.0.tgz
+cd ../your-app && npm install ../decisionkit/decisionkit-0.1.0.tgz
+
+# 2. Or link the folder (build it first: a linked folder is not built for you)
+cd decisionkit && npm install && npm run build
+cd ../your-app && npm install ../decisionkit       # or: pnpm add file:../decisionkit
 ```
 
-…or copy `src/` into your project: the sources are plain TypeScript (strict,
-ESM, `.js` import suffixes for NodeNext resolution).
+3. Or copy `src/` into your project: the sources are plain TypeScript (strict,
+   ESM, `.js` import suffixes for NodeNext/Bundler resolution), no build step.
 
-`npm run build` emits `dist/` (ESM + `.d.ts`). Two entry points:
-`decisionkit` and `decisionkit/testing`.
+Two entry points: `decisionkit` and `decisionkit/testing` (mock provider).
 
 ---
 
