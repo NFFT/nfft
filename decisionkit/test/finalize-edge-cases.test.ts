@@ -87,6 +87,14 @@ describe('choice', () => {
     expect(run(question, { c: answer.choice({ a: 1 }) }).warnings).toEqual([]);
     expect(run(question, { c: answer.choice({ a: 0.8, x: 0.1, y: 0.1 }) }).warnings).toEqual(['question "c": ignored unknown options "x", "y"']);
   });
+
+  it('rejects an answer whose most likely option was not asked, instead of promoting a runner-up', () => {
+    const error = failure(() => run(question, { c: { type: 'choice', choice: 'x', probabilities: { a: 0.1, b: 0.1, x: 0.8 } } }));
+    expect(error).toMatchObject({ code: 'invalid_response', retryable: false });
+    expect(error.message).toMatch(/most likely answer "x" is not one of the options/);
+    // A tie with a requested option is not outranking it.
+    expect(run(question, { c: answer.choice({ a: 0.5, x: 0.5 }) }).answers.c).toMatchObject({ choice: 'a' });
+  });
 });
 
 describe('score', () => {

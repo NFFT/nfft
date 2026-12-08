@@ -157,12 +157,15 @@ describe('configure()', () => {
     expect(client.status().targets[0]!.circuit.state).toBe('open');
   });
 
-  it('timeoutMs: undefined removes the overall deadline; escalate/hedge can be set and cleared', async () => {
+  it('timeoutMs: Infinity removes the overall deadline, undefined keeps it; escalate/hedge can be set and cleared', async () => {
     const { client, clock } = setup({ a: createMockProvider() }, { timeoutMs: 1000 });
-    client.configure({ timeoutMs: undefined, escalate: { minConfidence: 0.5 }, hedge: { afterMs: 10 }, fallbackOn: ['server'], maxConcurrentChunks: 2 });
-    expect(client.status().settings).toMatchObject({ timeoutMs: undefined, escalate: { minConfidence: 0.5 }, hedge: { afterMs: 10 }, fallbackOn: ['server'], maxConcurrentChunks: 2 });
+    client.configure({ timeoutMs: undefined });
+    expect(client.status().settings.timeoutMs).toBe(1000);
+    client.configure({ timeoutMs: Infinity, escalate: { minConfidence: 0.5 }, hedge: { afterMs: 10 }, fallbackOn: ['server'], maxConcurrentChunks: 2 });
+    expect(client.status().settings).toMatchObject({ timeoutMs: Infinity, escalate: { minConfidence: 0.5 }, hedge: { afterMs: 10 }, fallbackOn: ['server'], maxConcurrentChunks: 2 });
     client.configure({ escalate: undefined, hedge: undefined });
     expect(client.status().settings).toMatchObject({ escalate: undefined, hedge: undefined });
+    await client.decide(ask);
     expect(clock.pendingTimers).toBe(0);
   });
 

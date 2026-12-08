@@ -127,6 +127,17 @@ export function finalizeAnswers(
         }
       }
       const unknown = Object.keys(answer.probabilities).filter((k) => !known.has(k));
+      // An unknown option more likely than every requested one means the
+      // answer is about something else: reject it rather than promote a
+      // runner-up. Small leftovers on unknown keys only warn.
+      const topKnown = Math.max(0, ...options.map((v) => probabilities[v] ?? 0));
+      const outranking = unknown.find((k) => {
+        const p = own(answer.probabilities, k);
+        return typeof p === 'number' && p > topKnown;
+      });
+      if (outranking !== undefined) {
+        throw bad(ctx, `question "${item.id}": most likely answer ${JSON.stringify(outranking)} is not one of the options`);
+      }
       if (unknown.length) ctx.warnings.push(`question "${item.id}": ignored unknown options ${unknown.map((u) => JSON.stringify(u)).join(', ')}`);
       if (present > 0 && options.every((v) => probabilities[v] === 0)) {
         throw bad(ctx, `question "${item.id}": choice distribution is empty`);

@@ -288,3 +288,11 @@ describe('review regressions: runtime control', () => {
     expect((error.cause as DecisionError).code).toBe('authentication');
   });
 });
+
+describe('an undefined option means its default', () => {
+  it('timeoutMs: undefined (e.g. from an unset env var) keeps the 60 s deadline', () => {
+    const fromEnv = process.env['DECISIONKIT_TEST_UNSET'];
+    const client = createDecisionClient({ providers: { p: createMockProvider() }, timeoutMs: fromEnv ? Number(fromEnv) : undefined });
+    expect(client.status().settings.timeoutMs).toBe(60_000);
+  });
+});

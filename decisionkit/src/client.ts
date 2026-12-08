@@ -66,7 +66,7 @@ export interface DecisionClientSettings {
   retry: RetryPolicy;
   circuitBreaker: CircuitBreakerPolicy;
   /** Budget for a whole `decide()` call across all retries and fallbacks. Default 60 000 ms. */
-  timeoutMs: number | undefined;
+  timeoutMs: number;
   /** Budget for a single HTTP attempt. Default 15 000 ms. */
   attemptTimeoutMs: number;
   /**
@@ -144,7 +144,7 @@ export interface TargetStatus {
 export interface ClientStatus {
   /** The policies in effect (after `configure()`). `escalate` / `fallbackOn` functions show as `'custom'`, the built-in fallback policy as `'default'`. */
   settings: {
-    timeoutMs: number | undefined;
+    timeoutMs: number;
     attemptTimeoutMs: number;
     retry: RetryPolicy;
     circuitBreaker: CircuitBreakerPolicy;
@@ -217,7 +217,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     this.settings = {
       retry: resolveRetryPolicy(config.retry),
       circuitBreaker: { ...DEFAULT_CIRCUIT_POLICY, ...stripUndefined(config.circuitBreaker) },
-      timeoutMs: 'timeoutMs' in config ? config.timeoutMs : DEFAULT_TIMEOUT_MS,
+      timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       attemptTimeoutMs: config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
       fallbackOn: config.fallbackOn ?? defaultFallbackOn,
       escalate: config.escalate,
@@ -452,7 +452,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     const next: DecisionClientSettings = { ...this.settings };
     if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
     if (patch.circuitBreaker) next.circuitBreaker = { ...this.settings.circuitBreaker, ...stripUndefined(patch.circuitBreaker) };
-    if ('timeoutMs' in patch) next.timeoutMs = patch.timeoutMs;
+    if (patch.timeoutMs !== undefined) next.timeoutMs = patch.timeoutMs;
     if (patch.attemptTimeoutMs !== undefined) next.attemptTimeoutMs = patch.attemptTimeoutMs;
     if (patch.fallbackOn !== undefined) next.fallbackOn = patch.fallbackOn;
     if ('escalate' in patch) next.escalate = patch.escalate;
@@ -648,7 +648,7 @@ export class DecisionClient<Refusals extends boolean = false> {
 
     // Overall deadline, linked with the caller's signal. A non-finite budget means none.
     const deadline = new AbortController();
-    const deadlineAt = timeoutMs !== undefined && Number.isFinite(timeoutMs) ? started + timeoutMs : undefined;
+    const deadlineAt = Number.isFinite(timeoutMs) ? started + timeoutMs : undefined;
     const cancelDeadline =
       deadlineAt !== undefined
         ? this.clock.setTimer(() => deadline.abort(makeTimeoutError(`decide() exceeded its ${timeoutMs} ms budget`)), timeoutMs!)
@@ -1359,7 +1359,7 @@ function validateEscalate(e: { minConfidence: number }): void {
 }
 
 function validateSettings(s: DecisionClientSettings): void {
-  positive('timeoutMs', s.timeoutMs, true);
+  positive('timeoutMs', s.timeoutMs);
   positive('attemptTimeoutMs', s.attemptTimeoutMs);
   positive('maxConcurrentChunks', s.maxConcurrentChunks);
   validateRetry(s.retry);
