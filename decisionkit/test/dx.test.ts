@@ -4,8 +4,15 @@
  * helpers catch typos instead of silently answering with defaults.
  */
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { AllTargetsFailedError, DecisionError, createDecisionClient, q, type DecisionHooks } from '../src/index.js';
-import { answer, createMockProvider, respondWith } from '../src/testing.js';
+import {
+  AllTargetsFailedError,
+  DecisionError,
+  createDecisionClient,
+  q,
+  type DecisionClientConfig,
+  type DecisionHooks,
+} from '../src/index.js';
+import { answer, createMockProvider, respondWith, type MockProvider } from '../src/testing.js';
 import { ManualClock } from './helpers/clock.js';
 
 const questions = {
@@ -286,5 +293,33 @@ describe('review regressions: runtime control', () => {
     expect(error.attempts.map((a) => a.error?.code).sort()).toEqual(['aborted', 'authentication']);
     expect(error.lastError?.code).toBe('authentication');
     expect((error.cause as DecisionError).code).toBe('authentication');
+  });
+});
+
+describe('route targets are checked against the configured provider names at compile time', () => {
+  it('rejects a misspelled provider in an array route, accepts models, objects and string routes', () => {
+    const providers = { gemini: createMockProvider({ name: 'gemini' }), jev: createMockProvider({ name: 'jev' }) };
+    createDecisionClient({ providers, route: ['gemini', 'jev/jev-1.14.0', { provider: 'jev', model: 'x', attemptTimeoutMs: 5 }] });
+    createDecisionClient({ providers, route: 'gemini, jev', routes: { cheap: ['jev'] }, defaultRoute: 'cheap' });
+    expect(() =>
+      // @ts-expect-error -- 'gemni' is not a configured provider
+      createDecisionClient({ providers, route: ['gemni', 'jev'] }),
+    ).toThrow(/unknown provider "gemni"/);
+    expect(() =>
+      // @ts-expect-error -- also inside named routes and target objects
+      createDecisionClient({ providers, route: ['jev'], routes: { cheap: [{ provider: 'jevv' }] } }),
+    ).toThrow(/unknown provider "jevv"/);
+    expect(() =>
+      // @ts-expect-error -- and with a model
+      createDecisionClient({ providers, route: ['gemni/gemini-decision-1'] }),
+    ).toThrow(/unknown provider "gemni"/);
+  });
+
+  it('a config built dynamically still accepts any route', () => {
+    const providers: Record<string, MockProvider> = { a: createMockProvider({ name: 'a' }) };
+    const route: string[] = ['a'];
+    expect(createDecisionClient({ providers, route }).status().route).toEqual(['a/mock-model']);
+    const config: DecisionClientConfig = { providers, route: ['a'] };
+    expect(createDecisionClient(config).status().route).toEqual(['a/mock-model']);
   });
 });

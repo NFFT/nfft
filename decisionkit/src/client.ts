@@ -87,13 +87,13 @@ export interface DecisionClientSettings {
  * Client configuration. `Refusals` is the type of `allowRefusals`: write
  * `DecisionClientConfig<true>` for a typed config object that enables it.
  */
-export interface DecisionClientConfig<Refusals extends boolean = false> {
+export interface DecisionClientConfig<Refusals extends boolean = false, P extends string = string> {
   /** Provider instances by name: declarative configs or custom `DecisionProvider` objects. */
-  providers: Record<string, ProviderConfig | DecisionProvider>;
+  providers: Record<P, ProviderConfig | DecisionProvider>;
   /** Default route: primary first, then fallbacks. Required unless `defaultRoute` names one of `routes`. */
-  route?: RouteSpec;
+  route?: RouteSpec<NoInfer<P>>;
   /** Named routes selectable per call (`{ route: 'cheap' }`) or at runtime (`useRoute`). */
-  routes?: Record<string, RouteSpec>;
+  routes?: Record<string, RouteSpec<NoInfer<P>>>;
   /** Name of the route in `routes` to use when `route` is not given. */
   defaultRoute?: string;
   retry?: Partial<RetryPolicy>;
@@ -205,7 +205,7 @@ export class DecisionClient<Refusals extends boolean = false> {
    * `allowRefusals: true` in the config makes refusals part of every
    * answer's type (`Refusals` is inferred from the literal).
    */
-  constructor(config: DecisionClientConfig<Refusals>) {
+  constructor(config: DecisionClientConfig<Refusals, string>) {
     if (typeof config !== 'object' || config === null) throw configError('config must be an object');
     this.clock = config.clock ?? systemClock;
     this.random = config.random ?? Math.random;
@@ -1116,8 +1116,8 @@ export class DecisionClient<Refusals extends boolean = false> {
 }
 
 /** Shorthand for `new DecisionClient(config)`. */
-export function createDecisionClient<Refusals extends boolean = false>(
-  config: DecisionClientConfig<Refusals>,
+export function createDecisionClient<Refusals extends boolean = false, P extends string = string>(
+  config: DecisionClientConfig<Refusals, P>,
 ): DecisionClient<Refusals> {
   return new DecisionClient<Refusals>(config);
 }
