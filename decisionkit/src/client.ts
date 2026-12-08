@@ -640,6 +640,7 @@ export class DecisionClient {
     const targetAbort = new AbortController();
     const linked = anySignal([run.signal, targetAbort.signal]);
     const started = this.clock.now();
+    const firstRecord = attempts.length;
     try {
       const responses = await mapLimit(chunks, run.maxConcurrentChunks, async (chunk, chunkIndex) => {
         try {
@@ -681,9 +682,11 @@ export class DecisionClient {
       const error = run.interrupted() ?? toDecisionError(thrown, { provider: target.provider, model });
       if (error.code === 'aborted' || (error.code === 'timeout' && run.interrupted())) breaker.release();
       else breaker.recordFailure(error);
-      // Errors raised after the HTTP round-trip (e.g. finalization) are not in `attempts` yet.
+      // Errors raised after a successful round-trip (e.g. finalization) belong to that attempt.
       if (!attempts.some((a) => a.error === error)) {
-        attempts.push({ target: label, provider: target.provider, model, attempt: 0, durationMs: this.clock.now() - started, error });
+        const own = attempts.slice(firstRecord).reverse().find((a) => a.target === label && !a.error);
+        if (own) own.error = error;
+        else attempts.push({ target: label, provider: target.provider, model, attempt: 0, durationMs: this.clock.now() - started, error });
       }
       return { ok: false, skipped: false, error };
     } finally {

@@ -64,7 +64,8 @@ export class ManualClock implements Clock {
       this.timers = this.timers.filter((t) => t !== next);
       next.fn();
     }
-    this.time = target;
+    // Auto-advanced sleeps may already have moved time past the target.
+    this.time = Math.max(this.time, target);
     await flushMicrotasks();
   }
 
@@ -93,6 +94,7 @@ export class ManualClock implements Clock {
   }
 }
 
-export async function flushMicrotasks(rounds = 20): Promise<void> {
-  for (let i = 0; i < rounds; i++) await Promise.resolve();
+/** Lets all pending promise chains settle (a macrotask turn drains the microtask queue). */
+export async function flushMicrotasks(rounds = 3): Promise<void> {
+  for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => setImmediate(resolve));
 }
