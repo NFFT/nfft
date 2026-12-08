@@ -32,7 +32,9 @@ implement the same interface.
 - **No invented certainty.** An answer without a distribution is an
   `invalid_response`, never a point mass. Escalation thresholds rely on this.
 - **Complete distributions.** Every requested option/level is present (missing
-  ones are 0); unknown options are dropped with a warning.
+  ones are 0); unknown options are dropped with a warning, unless one of them
+  outranks every requested option: then the answer is about something else
+  and is rejected (`invalid_response`) instead of promoting a runner-up.
 - **Multi-select** is expanded into one boolean per option (`id[i]`) because no
   wire protocol has it natively; the router keeps those booleans in one chunk.
 - **Booleans with rubrics** go to OpenAI as a typed true/false choice so the
@@ -75,7 +77,13 @@ request, configuration) are never retried on the same target.
 Fail at configuration time when possible (unknown providers, targets without
 a model, duplicate targets, invalid policies, unknown names passed to
 `disable`), at request time before any network call otherwise (question
-validation, limits), and only then on the wire. Runtime reconfiguration
+validation, limits), and only then on the wire. `undefined` always means "the
+default" (for options read from env vars); "none" is spelled explicitly
+(`Infinity`, `false`, `[]`).
+
+Provider names in routes are deliberately not checked at compile time: the
+type cannot tell a literal typo from a `string[]` read from config, and the
+construction-time check already names the known providers. Runtime reconfiguration
 replaces state atomically; in-flight calls keep the route they started with.
 
 ## Testing strategy
