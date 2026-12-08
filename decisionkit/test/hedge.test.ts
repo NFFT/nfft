@@ -326,6 +326,42 @@ describe('hedging edge cases', () => {
     expect((await pending).provider).toBe('c');
   });
 
+  it('a slow unsure primary does not override an unsure hedge answer kept from further along', async () => {
+    const a = controllable('a', 0.6);
+    const b = controllable('b', 0.65);
+    const { client, clock } = setup({ a: a.provider, b: b.provider }, { escalate: { minConfidence: 0.8 } });
+
+    const pending = client.decide(request);
+    await clock.advance(100); // b is hedged
+    b.pending[0]!.resolve(); // unsure, kept while a still runs
+    await flushMicrotasks();
+    a.pending[0]!.resolve(); // unsure too
+
+    // Sequentially: a escalates to b, and b's answer is the last word.
+    const result = await pending;
+    expect(result).toMatchObject({ provider: 'b', targetIndex: 1, escalated: true });
+  });
+
+  it('the same with a second opinion launched by the hedge', async () => {
+    const a = controllable('a', 0.6);
+    const b = controllable('b', 0.6);
+    const c = controllable('c', 0.65);
+    const { client, clock } = setup(
+      { a: a.provider, b: b.provider, c: c.provider },
+      { hedge: { afterMs: 100, maxParallel: 3 }, escalate: { minConfidence: 0.8 } },
+    );
+
+    const pending = client.decide(request);
+    await clock.advance(100); // b is hedged
+    b.pending[0]!.resolve(); // unsure: c is asked at once
+    await flushMicrotasks();
+    c.pending[0]!.resolve(); // unsure, the last target
+    await flushMicrotasks();
+    a.pending[0]!.resolve(); // unsure
+
+    expect((await pending).provider).toBe('c');
+  });
+
   it('an unsure answer recorded after the terminal target does not outrank an earlier one', async () => {
     const a = controllable('a', 0.6);
     const b = controllable('b', 0.6);

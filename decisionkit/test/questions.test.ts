@@ -474,6 +474,16 @@ describe('media parts with an empty data or url', () => {
     expect(request.input).toEqual([{ type: 'image', url: 'https://example.com/cat.png' }]);
   });
 
+  it('null data (a nullable JSON or DB field) counts as absent, not as a crash', () => {
+    const { request } = prepareRequest([{ type: 'image', data: null as never, url: 'https://example.com/cat.png' }], {
+      a: q.boolean('?'),
+    });
+    expect(request.input).toEqual([{ type: 'image', url: 'https://example.com/cat.png' }]);
+    expect(() => prepareRequest([{ type: 'image', data: null as never }], { a: q.boolean('?') })).toThrow(
+      expect.objectContaining({ code: 'invalid_request' }),
+    );
+  });
+
   it('empty bytes count as absent like an empty string', () => {
     const { request } = prepareRequest([{ type: 'image', data: new Uint8Array(0), url: 'https://example.com/cat.png' }], {
       a: q.boolean('?'),

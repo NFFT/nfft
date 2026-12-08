@@ -141,7 +141,7 @@ function normalizeInput(input: DecisionInput): InputPart[] {
       case 'audio':
       case 'video':
       case 'document': {
-        const hasData = part.data !== undefined && part.data.length > 0; // '' or empty bytes = absent
+        const hasData = part.data != null && part.data.length > 0; // null, '' or empty bytes = absent
         const hasUrl = typeof part.url === 'string' && part.url !== '';
         if (hasData === hasUrl) throw invalid(`input[${i}]: ${part.type} part needs exactly one of \`data\` or \`url\``);
         // Drop the empty one, so adapters and limit checks see exactly one source.

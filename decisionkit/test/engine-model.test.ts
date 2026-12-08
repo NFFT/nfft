@@ -337,6 +337,11 @@ function checkInvariants(s: Scenario, o: Observed, expected: Expected): void {
     if (expected.ok && (s.maxRetries === 0 || s.timeoutMs === undefined)) {
       expect(o.settledAt, 'hedging is never slower than the sequential call').toBeLessThanOrEqual(expected.durationMs);
     }
+    // When no target is sure (and nothing cuts the route short), every target
+    // runs in both modes, so both end with the same, furthest unsure answer.
+    if (expected.ok && s.escalate && expected.confidence! < MIN_CONFIDENCE && s.timeoutMs === undefined && !s.transientOnly) {
+      expect(o.result?.targetIndex, 'the unsure answer furthest along the route is kept').toBe(expected.index);
+    }
     if (expected.ok && s.escalate && expected.confidence! >= MIN_CONFIDENCE) {
       expect(lowestConfidence(o.result!), 'a confident sequential answer stays confident').toBeGreaterThanOrEqual(MIN_CONFIDENCE);
     }

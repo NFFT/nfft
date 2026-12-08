@@ -244,7 +244,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       this.active = { kind: 'named', name: config.defaultRoute };
     } else if (Object.keys(config.providers).length === 1) {
       const provider = Object.keys(config.providers)[0]!;
-      if (this.providers.get(provider)!.defaultModel === undefined) {
+      if (!this.providers.get(provider)!.defaultModel) {
         throw configError(
           `provider "${provider}" has no default model: set its \`defaultModel\` or a \`route\` such as "${provider}/<model>"`,
         );
@@ -600,7 +600,8 @@ export class DecisionClient<Refusals extends boolean = false> {
   }
 
   private resolveModel(target: ResolvedTarget): string | undefined {
-    return target.model ?? this.providers.get(target.provider)?.defaultModel;
+    // An empty default model is no default model.
+    return target.model ?? (this.providers.get(target.provider)?.defaultModel || undefined);
   }
 
   private label(target: ResolvedTarget): string {
@@ -831,8 +832,11 @@ export class DecisionClient<Refusals extends boolean = false> {
           const next = this.nextEnabled(targets, nextIndex);
           const others = [...running.keys()].sort((x, y) => x - y);
           // After a terminal error an unsure answer is kept like in a sequential
-          // call (which would have escalated, then fallen back to it).
-          const hasSecondOpinion = terminal !== undefined || next !== undefined || others.length > 0;
+          // call (which would have escalated, then fallen back to it). An unsure
+          // answer already kept from further along the route (a hedge) is a
+          // second opinion too: the sequential call would have ended with it.
+          const keptLater = [...escalations.keys()].some((k) => k > index && k < terminalAt);
+          const hasSecondOpinion = terminal !== undefined || next !== undefined || others.length > 0 || keptLater;
           if (escalate && hasSecondOpinion && shouldEscalate(escalate, result)) {
             for (const a of attempts) if (a.target === result.target && !a.error) a.escalated = true;
             // The second opinion comes from a later target already running (a

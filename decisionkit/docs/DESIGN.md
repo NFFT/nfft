@@ -50,9 +50,12 @@ timer. Rules that keep the two modes consistent:
   not (`fallbackOn`) ends the route at that target: nothing more is launched,
   hedges after it are cancelled and their answers ignored, earlier targets
   still running may answer. Hedging thus never loses an answer the sequential
-  call would return, and never returns one it would refuse.
+  call would return; it can return one the sequential call would not have
+  reached, when a hedge answers before an earlier target fails terminally.
 - An unsure answer (escalation) never beats a target before it that is still
-  running.
+  running, nor an unsure answer already kept from further along the route:
+  without a confident answer the call ends with the furthest one, as
+  sequentially.
 - The first acceptable answer wins; the rest are cancelled and their
   in-flight attempts recorded as `aborted` (cancellation never counts against
   a circuit; probe permits are released).

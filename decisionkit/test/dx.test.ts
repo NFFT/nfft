@@ -226,6 +226,13 @@ describe('review regressions: runtime control', () => {
     expect(client.status().route).toEqual(['local/llama3']);
   });
 
+  it('an empty defaultModel counts as none, at construction and in routes', () => {
+    expect(() => createDecisionClient({ providers: { local: { type: 'ollama', defaultModel: '' } } })).toThrow(/has no default model/);
+    expect(() =>
+      createDecisionClient({ providers: { local: { type: 'ollama', defaultModel: '' }, b: createMockProvider() }, route: ['b', 'local'] }),
+    ).toThrow(/target "local" has no model/);
+  });
+
   it('disable() normalizes a target like routes do, so it really switches the target off', async () => {
     const p = createMockProvider({ name: 'p', defaultModel: 'm0' });
     const client = createDecisionClient({ providers: { p }, route: ['p/m1', 'p/m2'], retry: { maxRetries: 0 } });

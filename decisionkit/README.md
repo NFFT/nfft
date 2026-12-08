@@ -325,8 +325,9 @@ hedging. `maxParallel` (default 2) caps the targets in flight. An error that
 must not fall back (see `fallbackOn`) ends the route at that target, as in a
 sequential call: hedges started after it are cancelled and their answers are
 not used, while earlier targets still running may answer. So hedging never
-loses an answer the sequential call would have returned, and never returns
-one it would have refused. With escalation, a hedge target that
+loses an answer the sequential call would have returned. (It cannot know the
+future, though: a hedge that answers first wins even if the slower target
+before it would later have failed with such an error.) With escalation, a hedge target that
 is already running gives the second opinion, and an unsure hedge answer does
 not beat a primary that is still running: the primary is waited for. Hedging costs
 extra calls, so set `afterMs` around your primary's p95 latency.
