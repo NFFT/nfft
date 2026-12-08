@@ -422,3 +422,47 @@ describe('construction', () => {
     expect(seen).toEqual(['one', 'two']);
   });
 });
+
+describe('validation boundaries', () => {
+  const make = (extra: Partial<DecisionClientConfig>) => () => createDecisionClient({ providers: { a: createMockProvider() }, ...extra });
+
+  it.each<[string, Partial<DecisionClientConfig>]>([
+    ['hedge afterMs 0, maxParallel 1', { hedge: { afterMs: 0, maxParallel: 1 } }],
+    ['escalate at 0 and 1', { escalate: { minConfidence: 0 } }],
+    ['escalate at 1', { escalate: { minConfidence: 1 } }],
+    ['retry multiplier 1 with zero delays', { retry: { multiplier: 1, initialDelayMs: 0, maxDelayMs: 0, maxRetryAfterMs: 0 } }],
+    ['circuit threshold 1', { circuitBreaker: { failureThreshold: 1 } }],
+  ])('accepts %s', (_name, extra) => {
+    expect(make(extra)).not.toThrow();
+  });
+
+  it.each<[string, Partial<DecisionClientConfig>, RegExp]>([
+    ['hedge maxParallel 0', { hedge: { afterMs: 0, maxParallel: 0 } }, /maxParallel/],
+    ['hedge afterMs Infinity', { hedge: { afterMs: Infinity } }, /afterMs/],
+    ['escalate below 0', { escalate: { minConfidence: -0.1 } }, /minConfidence/],
+    ['retry multiplier below 1', { retry: { multiplier: 0.5 } }, /multiplier/],
+    ['negative delay', { retry: { initialDelayMs: -1 } }, /initialDelayMs/],
+    ['NaN delay', { retry: { maxDelayMs: Number.NaN } }, /maxDelayMs/],
+    ['zero chunks', { maxConcurrentChunks: 0 }, /maxConcurrentChunks/],
+    ['target attemptTimeoutMs 0', { route: [{ provider: 'a', attemptTimeoutMs: 0 }] }, /attemptTimeoutMs must be positive/],
+  ])('rejects %s', (_name, extra, message) => {
+    expect(make(extra)).toThrow(message);
+  });
+
+  it.each([' a', 'a b/c', ''])('rejects the provider name %j', (name) => {
+    expect(() => createDecisionClient({ providers: { [name]: createMockProvider() }, route: [] as never })).toThrow(/provider name|route/);
+  });
+});
+
+describe('hook subscriptions', () => {
+  it('calling an unsubscribe function twice does not remove other hooks', async () => {
+    const seen: string[] = [];
+    const client = createDecisionClient({ providers: { a: createMockProvider() }, hooks: { onSuccess: () => seen.push('config') } });
+    const off = client.on({ onSuccess: () => seen.push('temp') });
+    client.on({ onSuccess: () => seen.push('last') });
+    off();
+    off();
+    await client.decide(ask);
+    expect(seen).toEqual(['config', 'last']);
+  });
+});
