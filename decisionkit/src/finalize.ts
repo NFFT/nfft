@@ -132,13 +132,9 @@ export function finalizeAnswers(
         throw bad(ctx, `question "${item.id}": choice distribution is empty`);
       }
       if (present === 0) {
-        // Some servers only report the winner; accept it as a point mass.
-        if (answer.choice !== undefined && known.has(answer.choice)) {
-          probabilities[answer.choice] = 1;
-          ctx.warnings.push(`question "${item.id}": provider reported no distribution; using a point mass on "${answer.choice}"`);
-        } else {
-          throw bad(ctx, `question "${item.id}": no probabilities for any requested option`);
-        }
+        // A bare winner without a distribution is not a calibrated answer;
+        // inventing 100% certainty would mislead thresholds and escalation.
+        throw bad(ctx, `question "${item.id}": no probabilities for any requested option`);
       }
       const choice = argmax(options, (v) => probabilities[v] ?? 0, answer.choice);
       const result: ChoiceAnswer = {

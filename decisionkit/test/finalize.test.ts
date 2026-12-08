@@ -66,11 +66,10 @@ describe('choice', () => {
     expect(warnings).toEqual(['question "c": ignored unknown options "zzz"']);
   });
 
-  it('accepts a bare winner as a point mass (with a warning) but not an unknown winner', () => {
-    const point = run(question, { c: { type: 'choice', probabilities: {}, choice: 'b' } });
-    expect(point.answers.c).toMatchObject({ choice: 'b', confidence: 1, probabilities: { a: 0, b: 1, c: 0 } });
-    expect(point.warnings[0]).toContain('point mass');
-    expect(failure(() => run(question, { c: { type: 'choice', probabilities: {}, choice: 'nope' } })).message).toContain('no probabilities');
+  it('rejects a bare winner without a distribution instead of inventing certainty', () => {
+    const error = failure(() => run(question, { c: { type: 'choice', probabilities: {}, choice: 'b' } }));
+    expect(error).toMatchObject({ code: 'invalid_response', retryable: false });
+    expect(error.message).toContain('no probabilities');
   });
 
   it('rejects an all-zero distribution', () => {

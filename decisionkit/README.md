@@ -170,25 +170,33 @@ or the conventional environment variable.
 
 | `type` | Service | Default endpoint | Default model | Key (env) |
 |---|---|---|---|---|
-| `gemini` | Gemini Decisions API | `https://generativelanguage.googleapis.com/v1beta/decisions` | `gemini-decision-1` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| `gemini` | Gemini Decisions API | `https://generativelanguage.googleapis.com/v1beta/decisions` | `gemini-decision-1` | `GOOGLE_API_KEY`, then `GEMINI_API_KEY` |
 | `openai` | OpenAI Decisions API | `https://api.openai.com/v1/decisions` | `gpt-6-luna` | `OPENAI_API_KEY` |
 | `jev` | TypeSafe Jev (System One) | `https://api.typesafe.ai/v1/systemone` | `jev-latest` | `TYPESAFE_API_KEY` |
 | `openrouter` | OpenRouter System One API | `https://openrouter.ai/api/v1/systemone` | `typesafe/jev-1.14` | `OPENROUTER_API_KEY` |
 | `perplexity` | Perplexity decisions | `https://api.perplexity.ai/v1/decisions` | `pplx-decider-latest` | `PERPLEXITY_API_KEY` |
-| `ollama` | Ollama ≥ 0.35 | `http://localhost:11434/v1/systemone` | – | optional |
+| `ollama` | Ollama ≥ 0.35 | `http://localhost:11434/v1/systemone` | – | `OLLAMA_API_KEY`, only for `https://ollama.com` |
 | `ollaya` | Ollaya | `http://127.0.0.1:11435/v1/systemone` | – | optional |
-| `llamacpp` | llama.cpp `llama-server` | `http://127.0.0.1:8080/v1/systemone` | – | optional |
+| `llamacpp` | llama.cpp `llama-server` | `http://127.0.0.1:9931/v1/systemone` | – | optional |
 | `lmstudio` | LM Studio | `http://localhost:1234/v1/systemone` | – | – |
 | `vllm` | vLLM | `http://localhost:8000/v1/systemone` | – | optional |
 | `sglang` | SGLang | `http://127.0.0.1:30000/v1/systemone` | – | – |
 | `systemone` | any other System One server | `baseUrl` required | – | `envKeys` |
+
+"optional" keys (Ollaya, llama.cpp, vLLM) are read from their environment
+variables only with `requireApiKey: true`, so a key meant for one machine is
+never sent to another; an explicit `apiKey` is always used. A caller-supplied
+`Authorization` header (or `x-goog-api-key` for Gemini) in `headers` replaces
+the configured key entirely, e.g. for a gateway with its own auth.
 
 **Which API do local servers speak?** All of the local servers above implement
 TypeSafe's Jev request/response format at `POST /v1/systemone` — it is the
 de-facto standard for local decision models, so the `jev` adapter and the
 local presets share one implementation. vLLM and LM Studio *additionally*
 serve OpenAI's `/v1/decisions` shape; use `type: 'openai'` with
-`baseUrl: 'http://localhost:8000/v1', requireApiKey: false` if you prefer it.
+`baseUrl: 'http://localhost:8000/v1', compat: 'vllm'` if you prefer it
+(`compat: 'vllm'` sends JSON parts as text, allows at most 64 text-only
+questions, omits OpenAI-only fields and does not read `OPENAI_API_KEY`).
 
 Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
 `headers`, `limits` (override detected limits, e.g. a local model that accepts
@@ -196,9 +204,9 @@ Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
 
 ```ts
 { type: 'openai', organization, project, safetyIdentifier, promptCacheKey,
-  path, requireApiKey }                       // requireApiKey:false for keyless local servers
-{ type: 'gemini', apiVersion /* 'v1beta' */,
-  vertex: { project, location, accessToken } } // Vertex AI: experimental, unconfirmed by Google
+  path, requireApiKey, compat /* 'openai' | 'vllm' */ }
+{ type: 'gemini', apiVersion /* 'v1beta'; not repeated if baseUrl ends in it */,
+  vertex: { project, location /* region, 'us', 'eu' or 'global' */, accessToken } } // experimental
 { type: 'jev' | 'ollama' | …, path, imageMode, requireApiKey, envKeys,
   longContext /* Jev's 262k-token header */, requestIdHeaders }
 ```
@@ -467,12 +475,19 @@ These were compiled from the providers' official SDKs and OpenAPI schemas
   `criteria: {true, false}`, OpenAI has none — a boolean with descriptions is
   sent to OpenAI as a typed `true`/`false` choice so the rubric is preserved.
 - **Gemini** clamps yes/no probabilities to [0.01, 0.99]; it returns no model
-  id; a safety block (`prompt_feedback.block_reason`) yields `content_blocked`.
+  id; a safety block (`prompt_feedback.block_reason`, or a 400 naming a block
+  reason) yields `content_blocked`.
   Decisions exist only under `v1beta` (the SDKs' `v1` default 404s).
 - **Jev** rounds probabilities to 2 decimals, never refuses, accepts images
   only as PNG/JPEG behind a feature header (sent automatically).
 - **Local servers** compute `confidence` differently and may not round; Ollama
   requires `instructions` (always sent), vLLM rejects unknown fields (none are sent).
+- **Probabilities are required.** A choice or score answer that arrives
+  without a distribution fails as `invalid_response` (and falls back) rather
+  than being read as 100% certain. Malformed answers are not retried on the
+  same target; empty or unparseable bodies are.
+- **Inline media** needs a `mimeType` unless it is a data URL or a PNG, JPEG,
+  GIF or WebP image (detected from its bytes).
 - **Question ids** are mapped to wire-safe ids where needed (Gemini allows only
   `[A-Za-z0-9_-]`), and mapped back.
 
