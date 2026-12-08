@@ -1,0 +1,203 @@
+/**
+ * Normalized error model.
+ *
+ * Every failure surfaced by the library is a {@link DecisionError} carrying a
+ * stable {@link DecisionErrorCode}. Provider adapters translate their native
+ * error payloads into these codes, so routing policy (retry / fall back /
+ * give up) can be expressed once, provider-independently.
+ */
+
+export type DecisionErrorCode =
+  /** Credentials missing, malformed or rejected (HTTP 401). */
+  | 'authentication'
+  /** Credentials valid but not allowed to use this model/feature (HTTP 403). */
+  | 'permission'
+  /** The request is malformed or violates a provider limit (HTTP 400/422). */
+  | 'invalid_request'
+  /** Unknown model or endpoint (HTTP 404). */
+  | 'not_found'
+  /** Too many requests; usually carries `retryAfterMs` (HTTP 429). */
+  | 'rate_limited'
+  /** Billing / quota exhausted; retrying soon will not help. */
+  | 'quota_exceeded'
+  /** Provider is temporarily overloaded (HTTP 503/529). */
+  | 'overloaded'
+  /** Provider-side failure (HTTP 5xx). */
+  | 'server'
+  /** The attempt or the whole call exceeded its time budget. */
+  | 'timeout'
+  /** The request never produced an HTTP response (DNS, TCP, TLS, reset). */
+  | 'network'
+  /** The caller aborted via AbortSignal. Never retried, never falls back. */
+  | 'aborted'
+  /** The target cannot serve this request (modality, question type, limits). */
+  | 'unsupported'
+  /** The provider answered, but the payload could not be understood. */
+  | 'invalid_response'
+  /** The provider refused to answer for safety/policy reasons. */
+  | 'content_blocked'
+  /** The target's circuit breaker is open; it was skipped without a call. */
+  | 'circuit_open'
+  /** The library was configured incorrectly. */
+  | 'configuration'
+  /** Every target in the route failed; see `attempts`. */
+  | 'all_targets_failed';
+
+/** Codes that are worth retrying against the *same* target. */
+export const RETRYABLE_CODES: ReadonlySet<DecisionErrorCode> = new Set<DecisionErrorCode>([
+  'rate_limited',
+  'overloaded',
+  'server',
+  'timeout',
+  'network',
+]);
+
+export interface DecisionErrorOptions {
+  code: DecisionErrorCode;
+  message: string;
+  /** Override the default retryability derived from `code`. */
+  retryable?: boolean;
+  status?: number;
+  provider?: string;
+  model?: string;
+  /** Server-advised delay before retrying, in milliseconds. */
+  retryAfterMs?: number;
+  /** Provider request id, when one was returned (useful for support tickets). */
+  requestId?: string;
+  /** The provider's native error code/type string, verbatim. */
+  providerCode?: string;
+  /** Parsed (or raw text) error body, for debugging. */
+  body?: unknown;
+  cause?: unknown;
+}
+
+export class DecisionError extends Error {
+  override readonly name: string = 'DecisionError';
+  readonly code: DecisionErrorCode;
+  readonly retryable: boolean;
+  readonly status: number | undefined;
+  readonly provider: string | undefined;
+  readonly model: string | undefined;
+  readonly retryAfterMs: number | undefined;
+  readonly requestId: string | undefined;
+  readonly providerCode: string | undefined;
+  readonly body: unknown;
+  /**
+   * For errors thrown by `client.decide()`: every attempt made before giving
+   * up (including skipped targets). Empty for errors raised by adapters.
+   */
+  attempts: readonly AttemptRecord[] = [];
+
+  constructor(options: DecisionErrorOptions) {
+    super(options.message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.code = options.code;
+    this.retryable = options.retryable ?? RETRYABLE_CODES.has(options.code);
+    this.status = options.status;
+    this.provider = options.provider;
+    this.model = options.model;
+    this.retryAfterMs = options.retryAfterMs;
+    this.requestId = options.requestId;
+    this.providerCode = options.providerCode;
+    this.body = options.body;
+  }
+
+  /** A compact, log-friendly JSON representation (no raw bodies). */
+  toJSON(): Record<string, unknown> {
+    return {
+      name: this.name,
+      code: this.code,
+      message: this.message,
+      retryable: this.retryable,
+      status: this.status,
+      provider: this.provider,
+      model: this.model,
+      retryAfterMs: this.retryAfterMs,
+      requestId: this.requestId,
+      providerCode: this.providerCode,
+    };
+  }
+}
+
+/** One attempt against one target, as recorded by the router. */
+export interface AttemptRecord {
+  /** Target label, e.g. `"gemini:gemini-decision-1"`. */
+  target: string;
+  provider: string;
+  model: string;
+  /** 1-based attempt number against this target. */
+  attempt: number;
+  durationMs: number;
+  /** Present when the attempt failed (or was skipped). */
+  error?: DecisionError;
+  /** True when the target was skipped without making a request. */
+  skipped?: boolean;
+  /** True when the target answered but the escalation policy asked for a second opinion. */
+  escalated?: boolean;
+  /** 0-based chunk index when the questions were split across several requests. */
+  chunk?: number;
+}
+
+export class AllTargetsFailedError extends DecisionError {
+  override readonly name: string = 'AllTargetsFailedError';
+
+  constructor(attempts: readonly AttemptRecord[], message?: string) {
+    const last = [...attempts].reverse().find((a) => a.error)?.error;
+    super({
+      code: 'all_targets_failed',
+      message:
+        message ??
+        `All targets failed: ${attempts
+          .map((a) => `${a.target}#${a.attempt} ${a.error ? `${a.error.code}: ${a.error.message}` : 'ok'}`)
+          .join('; ')}`,
+      retryable: false,
+      cause: last,
+    });
+    this.attempts = attempts;
+  }
+
+  /** The error from the most recent attempt (usually the most relevant). */
+  get lastError(): DecisionError | undefined {
+    return [...this.attempts].reverse().find((a) => a.error)?.error;
+  }
+}
+
+export function isDecisionError(value: unknown): value is DecisionError {
+  return value instanceof DecisionError;
+}
+
+/** Maps an HTTP status code to the closest normalized error code. */
+export function codeForStatus(status: number): DecisionErrorCode {
+  if (status === 400 || status === 413 || status === 422) return 'invalid_request';
+  if (status === 401) return 'authentication';
+  if (status === 402) return 'quota_exceeded';
+  if (status === 403) return 'permission';
+  if (status === 404) return 'not_found';
+  if (status === 408 || status === 504) return 'timeout';
+  if (status === 409) return 'server';
+  if (status === 429) return 'rate_limited';
+  if (status === 503 || status === 529) return 'overloaded';
+  if (status >= 500) return 'server';
+  return 'invalid_request';
+}
+
+/** Converts any thrown value into a DecisionError (never throws). */
+export function toDecisionError(
+  value: unknown,
+  context: { provider?: string; model?: string } = {},
+): DecisionError {
+  if (value instanceof DecisionError) return value;
+  if (isAbortError(value)) {
+    return new DecisionError({ code: 'aborted', message: 'The operation was aborted', ...context, cause: value });
+  }
+  const message = value instanceof Error ? value.message : String(value);
+  return new DecisionError({ code: 'network', message, ...context, cause: value });
+}
+
+export function isAbortError(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'name' in value &&
+    ((value as { name: unknown }).name === 'AbortError' || (value as { name: unknown }).name === 'TimeoutError')
+  );
+}

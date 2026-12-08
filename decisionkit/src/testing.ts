@@ -1,0 +1,147 @@
+/**
+ * Test utilities: an in-memory provider for exercising routing and your own
+ * decision logic without network access.
+ *
+ * @example
+ * import { createDecisionClient } from 'decisionkit';
+ * import { createMockProvider, answer } from 'decisionkit/testing';
+ *
+ * const primary = createMockProvider({ failures: ['overloaded'] });
+ * const backup = createMockProvider({ respond: () => ({ spam: answer.boolean(0.97) }) });
+ * const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'] });
+ */
+import { DecisionError, type DecisionErrorCode } from './core/errors.js';
+import { abortReason } from './core/runtime.js';
+import type {
+  DecisionProvider,
+  PreparedRequest,
+  ProviderAnswer,
+  ProviderCallContext,
+  ProviderLimits,
+  ProviderResponse,
+} from './providers/types.js';
+
+export const MOCK_LIMITS: ProviderLimits = Object.freeze<ProviderLimits>({
+  maxQuestions: 1000,
+  minChoiceOptions: 2,
+  maxChoiceOptions: 255,
+  minScoreLevels: 2,
+  maxScoreLevels: 255,
+  modalities: ['text', 'json', 'image', 'audio', 'video', 'document'],
+  mediaUrls: true,
+});
+
+/** Builders for raw provider answers. */
+export const answer = {
+  boolean: (probability: number): ProviderAnswer => ({ type: 'boolean', probability }),
+  choice: (probabilities: Record<string, number>): ProviderAnswer => ({ type: 'choice', probabilities }),
+  score: (probabilities: number[]): ProviderAnswer => ({ type: 'score', probabilities }),
+  refusal: (reason?: string): ProviderAnswer => (reason ? { type: 'refusal', reason } : { type: 'refusal' }),
+};
+
+export interface MockCall {
+  request: PreparedRequest;
+  model: string;
+  attempt: number;
+}
+
+export type MockFailure = DecisionError | DecisionErrorCode;
+
+export interface MockProviderOptions {
+  name?: string;
+  defaultModel?: string;
+  limits?: Partial<ProviderLimits>;
+  /**
+   * Produces answers. Return a map of raw answers keyed by question id
+   * (omitted questions get deterministic defaults), or a full
+   * ProviderResponse, which is returned verbatim.
+   */
+  respond?: (
+    request: PreparedRequest,
+    ctx: ProviderCallContext,
+  ) => Record<string, ProviderAnswer> | ProviderResponse | Promise<Record<string, ProviderAnswer> | ProviderResponse>;
+  /** Thrown on successive calls (one per call) before `respond` is used. */
+  failures?: readonly MockFailure[];
+  /** Simulated latency; honours the abort signal. Uses real timers. */
+  latencyMs?: number;
+}
+
+export interface MockProvider extends DecisionProvider {
+  readonly calls: MockCall[];
+  /** Queue more failures at runtime. */
+  fail(...failures: MockFailure[]): void;
+}
+
+/**
+ * Deterministic default answers: booleans 0.8, choices favour the first
+ * option, scores favour the highest level.
+ */
+export function defaultAnswers(request: PreparedRequest): Record<string, ProviderAnswer> {
+  const out: Record<string, ProviderAnswer> = {};
+  for (const [id, question] of request.questions) {
+    if (question.type === 'boolean') out[id] = answer.boolean(0.8);
+    else if (question.type === 'choice') {
+      const n = question.options.length;
+      const rest = 0.2 / Math.max(1, n - 1);
+      out[id] = answer.choice(Object.fromEntries(question.options.map((o, i) => [o.value, i === 0 ? 0.8 : rest])));
+    } else {
+      const n = question.levels.length;
+      const rest = 0.2 / Math.max(1, n - 1);
+      out[id] = answer.score(question.levels.map((_, i) => (i === n - 1 ? 0.8 : rest)));
+    }
+  }
+  return out;
+}
+
+export function createMockProvider(options: MockProviderOptions = {}): MockProvider {
+  const queue: MockFailure[] = [...(options.failures ?? [])];
+  const calls: MockCall[] = [];
+  const name = options.name ?? 'mock';
+  const limits: ProviderLimits = { ...MOCK_LIMITS, ...options.limits };
+
+  return {
+    name,
+    protocol: 'mock',
+    defaultModel: options.defaultModel ?? 'mock-model',
+    calls,
+    fail(...failures) {
+      queue.push(...failures);
+    },
+    limits: () => limits,
+    async decide(request, ctx) {
+      calls.push({ request, model: ctx.model, attempt: ctx.attempt });
+      if (options.latencyMs) await delay(options.latencyMs, ctx.signal);
+      if (ctx.signal.aborted) throw abortReason(ctx.signal);
+      const failure = queue.shift();
+      if (failure !== undefined) {
+        throw typeof failure === 'string'
+          ? new DecisionError({ code: failure, message: `mock failure: ${failure}`, provider: name, model: ctx.model })
+          : failure;
+      }
+      const produced = options.respond ? await options.respond(request, ctx) : {};
+      // A full ProviderResponse is returned verbatim (lets tests simulate missing answers).
+      if (isResponse(produced)) return produced;
+      const answers = { ...defaultAnswers(request), ...produced };
+      return { answers, raw: answers, model: ctx.model };
+    },
+  };
+}
+
+function isResponse(value: unknown): value is ProviderResponse {
+  return typeof value === 'object' && value !== null && 'answers' in value && 'raw' in value;
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(abortReason(signal));
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}

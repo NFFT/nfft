@@ -1,0 +1,309 @@
+import { DecisionError } from './core/errors.js';
+import type { PreparedQuestion, PreparedRequest, ProviderLimits } from './providers/types.js';
+import type {
+  BooleanQuestion,
+  ChoiceQuestion,
+  DecisionInput,
+  InputPart,
+  LevelSpec,
+  Modality,
+  MultiQuestion,
+  OptionSpec,
+  Question,
+  QuestionSet,
+  ScoreQuestion,
+} from './types.js';
+
+// ---------------------------------------------------------------------------
+// Builders
+// ---------------------------------------------------------------------------
+
+/**
+ * Typed question builders. Option values are inferred as literal types, so
+ * `answers.team.choice` is typed as `'billing' | 'tech'`, not `string`.
+ *
+ * @example
+ * const questions = {
+ *   spam: q.boolean('Is this message spam?'),
+ *   team: q.choice('Which team should handle it?', ['billing', 'tech']),
+ *   urgency: q.score('How urgent is it?', ['low', 'medium', 'high']),
+ *   topics: q.multi('Which topics are mentioned?', ['pricing', 'bug', 'praise']),
+ * };
+ */
+export const q = {
+  boolean(
+    instructions: string,
+    criteria: { trueDescription?: string; falseDescription?: string } = {},
+  ): BooleanQuestion {
+    return { type: 'boolean', instructions, ...criteria };
+  },
+
+  choice<const V extends string>(
+    instructions: string,
+    options: readonly (V | OptionSpec<V>)[],
+  ): ChoiceQuestion<V> {
+    return { type: 'choice', instructions, options };
+  },
+
+  score(instructions: string, levels: readonly (string | LevelSpec)[]): ScoreQuestion {
+    return { type: 'score', instructions, levels };
+  },
+
+  multi<const V extends string>(
+    instructions: string,
+    options: readonly (V | OptionSpec<V>)[],
+    settings: { threshold?: number } = {},
+  ): MultiQuestion<V> {
+    return { type: 'multi', instructions, options, ...settings };
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Preparation (validation + normalization + multi expansion)
+// ---------------------------------------------------------------------------
+
+/** How each caller question maps onto prepared (wire-level) questions. */
+export type QuestionPlan =
+  | { type: 'boolean' | 'choice' | 'score'; id: string; question: PreparedQuestion }
+  | {
+      type: 'multi';
+      id: string;
+      threshold: number;
+      /** One prepared boolean per option: [subId, optionValue]. */
+      parts: Array<readonly [subId: string, value: string]>;
+    };
+
+export interface Prepared {
+  request: PreparedRequest;
+  plan: QuestionPlan[];
+  /** Input modalities used, for capability checks. */
+  modalities: Set<Modality>;
+}
+
+const CONTROL_OR_EDGE_SPACE = /[\u0000-\u001f\u007f]|^\s|\s$/;
+
+function invalid(message: string): DecisionError {
+  return new DecisionError({ code: 'invalid_request', message });
+}
+
+export function normalizeOptions(raw: readonly (string | OptionSpec)[] | undefined, where: string): OptionSpec[] {
+  if (!Array.isArray(raw)) throw invalid(`${where}: options must be an array`);
+  const seen = new Set<string>();
+  return raw.map((entry, i) => {
+    const option: OptionSpec = typeof entry === 'string' ? { value: entry } : { ...entry };
+    if (typeof option.value !== 'string' || option.value.length === 0) {
+      throw invalid(`${where}: option #${i} must have a non-empty string value`);
+    }
+    if (CONTROL_OR_EDGE_SPACE.test(option.value)) {
+      throw invalid(`${where}: option "${option.value}" must not contain control characters or leading/trailing whitespace`);
+    }
+    if (seen.has(option.value)) throw invalid(`${where}: duplicate option "${option.value}"`);
+    seen.add(option.value);
+    if (option.description === undefined || option.description === '') delete option.description;
+    return option;
+  });
+}
+
+export function normalizeLevels(raw: readonly (string | LevelSpec)[] | undefined, where: string): LevelSpec[] {
+  if (!Array.isArray(raw)) throw invalid(`${where}: levels must be an array`);
+  return raw.map((entry, i) => {
+    const level: LevelSpec = typeof entry === 'string' ? { label: entry } : { ...entry };
+    if (typeof level.label !== 'string' || level.label.trim() === '') {
+      throw invalid(`${where}: level #${i} must have a non-empty label`);
+    }
+    if (level.description === undefined || level.description === '') delete level.description;
+    return level;
+  });
+}
+
+function normalizeInput(input: DecisionInput): InputPart[] {
+  if (typeof input === 'string') {
+    if (input.trim() === '') throw invalid('input must not be empty');
+    return [{ type: 'text', text: input }];
+  }
+  if (!Array.isArray(input) || input.length === 0) throw invalid('input must be a non-empty string or array of parts');
+  return input.map((part, i) => {
+    switch (part?.type) {
+      case 'text':
+        if (typeof part.text !== 'string') throw invalid(`input[${i}]: text part needs a string \`text\``);
+        return part;
+      case 'json':
+        if (part.data === undefined) throw invalid(`input[${i}]: json part needs \`data\``);
+        return part;
+      case 'image':
+      case 'audio':
+      case 'video':
+      case 'document': {
+        const hasData = part.data !== undefined && part.data !== '';
+        const hasUrl = typeof part.url === 'string' && part.url !== '';
+        if (hasData === hasUrl) throw invalid(`input[${i}]: ${part.type} part needs exactly one of \`data\` or \`url\``);
+        return part;
+      }
+      default:
+        throw invalid(`input[${i}]: unknown part type ${JSON.stringify((part as { type?: unknown })?.type)}`);
+    }
+  });
+}
+
+function requireInstructions(question: Question, where: string): string {
+  if (typeof question.instructions !== 'string' || question.instructions.trim() === '') {
+    throw invalid(`${where}: instructions must be a non-empty string`);
+  }
+  return question.instructions;
+}
+
+/**
+ * Validates a request and converts it into the provider-facing form.
+ * Throws `invalid_request` for problems no provider could accept.
+ */
+export function prepareRequest(input: DecisionInput, questions: QuestionSet): Prepared {
+  if (typeof questions !== 'object' || questions === null || Array.isArray(questions)) {
+    throw invalid('questions must be an object keyed by question id');
+  }
+  const ids = Object.keys(questions);
+  if (ids.length === 0) throw invalid('at least one question is required');
+
+  const parts = normalizeInput(input);
+  const modalities = new Set<Modality>(parts.map((p) => p.type));
+  const prepared: Array<readonly [string, PreparedQuestion]> = [];
+  const plan: QuestionPlan[] = [];
+  const used = new Set(ids);
+
+  for (const id of ids) {
+    const where = `questions.${id}`;
+    if (id.trim() === '') throw invalid('question ids must be non-empty');
+    const question = questions[id] as Question;
+    const instructions = requireInstructions(question, where);
+    switch (question?.type) {
+      case 'boolean': {
+        const p: PreparedQuestion = {
+          type: 'boolean',
+          instructions,
+          ...(question.trueDescription ? { trueDescription: question.trueDescription } : {}),
+          ...(question.falseDescription ? { falseDescription: question.falseDescription } : {}),
+        };
+        prepared.push([id, p]);
+        plan.push({ type: 'boolean', id, question: p });
+        break;
+      }
+      case 'choice': {
+        const options = normalizeOptions(question.options, where);
+        if (options.length < 2) throw invalid(`${where}: a choice needs at least 2 options`);
+        const p: PreparedQuestion = { type: 'choice', instructions, options };
+        prepared.push([id, p]);
+        plan.push({ type: 'choice', id, question: p });
+        break;
+      }
+      case 'score': {
+        const levels = normalizeLevels(question.levels, where);
+        if (levels.length < 2) throw invalid(`${where}: a score needs at least 2 levels`);
+        const p: PreparedQuestion = { type: 'score', instructions, levels };
+        prepared.push([id, p]);
+        plan.push({ type: 'score', id, question: p });
+        break;
+      }
+      case 'multi': {
+        const options = normalizeOptions(question.options, where);
+        if (options.length < 1) throw invalid(`${where}: a multi question needs at least 1 option`);
+        const threshold = question.threshold ?? 0.5;
+        if (typeof threshold !== 'number' || !(threshold >= 0 && threshold <= 1)) {
+          throw invalid(`${where}: threshold must be a number in [0, 1]`);
+        }
+        const subParts: Array<readonly [string, string]> = [];
+        options.forEach((option, i) => {
+          let subId = `${id}[${i}]`;
+          while (used.has(subId)) subId = `${subId}_`;
+          used.add(subId);
+          subParts.push([subId, option.value]);
+          prepared.push([subId, { type: 'boolean', instructions: multiOptionInstructions(instructions, option) }]);
+        });
+        plan.push({ type: 'multi', id, threshold, parts: subParts });
+        break;
+      }
+      default:
+        throw invalid(`${where}: unknown question type ${JSON.stringify((question as { type?: unknown })?.type)}`);
+    }
+  }
+  return { request: { input: parts, questions: prepared }, plan, modalities };
+}
+
+/** Phrasing used when a multi-label question is expanded into yes/no questions. */
+export function multiOptionInstructions(instructions: string, option: OptionSpec): string {
+  const detail = option.description ? ` (${option.description})` : '';
+  return `${instructions}\nDoes the option "${option.value}"${detail} apply?`;
+}
+
+/**
+ * Returns an `unsupported` error if this target cannot serve the request,
+ * ignoring the question count (the router splits into chunks for that).
+ */
+export function checkLimits(prepared: Prepared, limits: ProviderLimits): string | undefined {
+  for (const modality of prepared.modalities) {
+    if (!limits.modalities.includes(modality)) return `input modality "${modality}" is not supported`;
+  }
+  for (const part of prepared.request.input) {
+    if (part.type === 'text' || part.type === 'json') continue;
+    if (part.url !== undefined && !part.url.startsWith('data:') && !limits.mediaUrls) {
+      return `${part.type} input by URL is not supported (send inline data)`;
+    }
+    if (part.type === 'image' && limits.imageMimeTypes) {
+      const mime = part.mimeType ?? (typeof part.data === 'string' ? /^data:([^;,]+)/.exec(part.data)?.[1] : undefined);
+      if (mime && !limits.imageMimeTypes.includes(mime.toLowerCase())) {
+        return `image type ${mime} is not supported (accepted: ${limits.imageMimeTypes.join(', ')})`;
+      }
+    }
+  }
+  for (const [id, question] of prepared.request.questions) {
+    if (question.type === 'choice') {
+      const n = question.options.length;
+      if (n < limits.minChoiceOptions || n > limits.maxChoiceOptions) {
+        return `question "${id}" has ${n} options; supported range is ${limits.minChoiceOptions}–${limits.maxChoiceOptions}`;
+      }
+    } else if (question.type === 'score') {
+      const n = question.levels.length;
+      if (n < limits.minScoreLevels || n > limits.maxScoreLevels) {
+        return `question "${id}" has ${n} levels; supported range is ${limits.minScoreLevels}–${limits.maxScoreLevels}`;
+      }
+    }
+  }
+  if (limits.maxQuestions < 1) return 'target accepts no questions';
+  return undefined;
+}
+
+/**
+ * Splits prepared questions into chunks of at most `max`, never splitting the
+ * sub-questions of one `multi` question across chunks when avoidable.
+ */
+export function chunkQuestions(prepared: Prepared, max: number): PreparedRequest[] {
+  const all = prepared.request.questions;
+  if (all.length <= max) return [prepared.request];
+  // Group sub-questions that belong together.
+  const groups: Array<Array<readonly [string, PreparedQuestion]>> = [];
+  const byId = new Map(all.map((entry) => [entry[0], entry] as const));
+  for (const item of prepared.plan) {
+    if (item.type === 'multi') groups.push(item.parts.map(([subId]) => byId.get(subId)!));
+    else groups.push([byId.get(item.id)!]);
+  }
+  const chunks: Array<Array<readonly [string, PreparedQuestion]>> = [];
+  let current: Array<readonly [string, PreparedQuestion]> = [];
+  for (const group of groups) {
+    if (group.length > max) {
+      // A single multi question larger than the limit must be split itself.
+      for (const entry of group) {
+        if (current.length >= max) {
+          chunks.push(current);
+          current = [];
+        }
+        current.push(entry);
+      }
+      continue;
+    }
+    if (current.length + group.length > max) {
+      chunks.push(current);
+      current = [];
+    }
+    current.push(...group);
+  }
+  if (current.length) chunks.push(current);
+  return chunks.map((questions) => ({ input: prepared.request.input, questions }));
+}

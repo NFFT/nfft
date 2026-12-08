@@ -1,0 +1,162 @@
+import { DecisionError, codeForStatus, isAbortError } from './errors.js';
+
+/** Minimal fetch signature so any WHATWG-compatible fetch can be injected. */
+export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+export interface HttpRequest {
+  url: string;
+  method: 'GET' | 'POST';
+  headers: Record<string, string>;
+  /** Serialized as JSON when present. */
+  body?: unknown;
+}
+
+export interface HttpResponse {
+  status: number;
+  headers: Headers;
+  /** Parsed JSON body, or the raw text when the body is not JSON. */
+  body: unknown;
+}
+
+export interface HttpContext {
+  fetch: FetchLike;
+  signal: AbortSignal;
+  provider: string;
+  model: string;
+}
+
+/**
+ * Sends a JSON request. Never interprets the status code: non-2xx responses
+ * are returned so adapters can parse provider-specific error bodies.
+ * Network failures become `network` DecisionErrors; aborts are re-thrown
+ * untouched so the router can tell caller aborts from timeouts.
+ */
+export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<HttpResponse> {
+  const headers: Record<string, string> = { accept: 'application/json', ...req.headers };
+  const init: RequestInit = { method: req.method, headers, signal: ctx.signal };
+  if (req.body !== undefined) {
+    headers['content-type'] ??= 'application/json';
+    init.body = JSON.stringify(req.body);
+  }
+  let response: Response;
+  try {
+    response = await ctx.fetch(req.url, init);
+  } catch (error) {
+    if (isAbortError(error) || ctx.signal.aborted) throw error;
+    throw new DecisionError({
+      code: 'network',
+      message: `Request to ${redactUrl(req.url)} failed: ${error instanceof Error ? error.message : String(error)}`,
+      provider: ctx.provider,
+      model: ctx.model,
+      cause: error,
+    });
+  }
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (isAbortError(error) || ctx.signal.aborted) throw error;
+    throw new DecisionError({
+      code: 'network',
+      message: `Reading response body failed: ${error instanceof Error ? error.message : String(error)}`,
+      status: response.status,
+      provider: ctx.provider,
+      model: ctx.model,
+      cause: error,
+    });
+  }
+  return { status: response.status, headers: response.headers, body: parseBody(text) };
+}
+
+function parseBody(text: string): unknown {
+  if (text.length === 0) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+/** Parses `retry-after-ms` / `retry-after` (seconds or HTTP-date) headers. */
+export function retryAfterFromHeaders(headers: Headers, nowMs: number = Date.now()): number | undefined {
+  const ms = headers.get('retry-after-ms');
+  if (ms !== null && ms.trim() !== '') {
+    const value = Number(ms);
+    if (Number.isFinite(value) && value >= 0) return value;
+  }
+  const raw = headers.get('retry-after');
+  if (raw === null || raw.trim() === '') return undefined;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds)) return seconds >= 0 ? seconds * 1000 : undefined;
+  const date = Date.parse(raw);
+  if (Number.isNaN(date)) return undefined;
+  return Math.max(0, date - nowMs);
+}
+
+/** Parses protobuf-JSON durations such as `"13s"` or `"1.5s"`. */
+export function parseDurationMs(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value * 1000;
+  if (typeof value !== 'string') return undefined;
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m)?\s*$/.exec(value);
+  if (!match) return undefined;
+  const n = Number(match[1]);
+  switch (match[2]) {
+    case 'ms':
+      return n;
+    case 'm':
+      return n * 60_000;
+    default:
+      return n * 1000;
+  }
+}
+
+export function firstHeader(headers: Headers, names: readonly string[]): string | undefined {
+  for (const name of names) {
+    const value = headers.get(name);
+    if (value) return value;
+  }
+  return undefined;
+}
+
+/** Builds a DecisionError for a non-2xx response with sensible defaults. */
+export function httpError(
+  res: HttpResponse,
+  ctx: { provider: string; model: string },
+  details: {
+    message?: string;
+    providerCode?: string;
+    code?: DecisionError['code'];
+    retryAfterMs?: number;
+    requestId?: string;
+  } = {},
+): DecisionError {
+  const code = details.code ?? codeForStatus(res.status);
+  const retryAfterMs = details.retryAfterMs ?? retryAfterFromHeaders(res.headers);
+  const requestId = details.requestId ?? firstHeader(res.headers, ['x-request-id', 'request-id']);
+  return new DecisionError({
+    code,
+    message: `${ctx.provider} responded ${res.status}: ${details.message ?? summarize(res.body)}`,
+    status: res.status,
+    provider: ctx.provider,
+    model: ctx.model,
+    ...(details.providerCode !== undefined && { providerCode: details.providerCode }),
+    ...(retryAfterMs !== undefined && { retryAfterMs }),
+    ...(requestId !== undefined && { requestId }),
+    body: res.body,
+  });
+}
+
+function summarize(body: unknown): string {
+  if (body === undefined) return '(empty body)';
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+}
+
+/** Removes credentials passed as query parameters (e.g. Google's `?key=`). */
+export function redactUrl(url: string): string {
+  return url.replace(/([?&](?:key|api_key|apikey|token)=)[^&]*/gi, '$1***');
+}
+
+export function joinUrl(base: string, path: string): string {
+  return `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
+}

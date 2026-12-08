@@ -1,0 +1,972 @@
+import { CircuitBreaker, DEFAULT_CIRCUIT_POLICY, type CircuitBreakerPolicy, type CircuitSnapshot } from './core/circuit.js';
+import {
+  AllTargetsFailedError,
+  DecisionError,
+  toDecisionError,
+  type AttemptRecord,
+  type DecisionErrorCode,
+} from './core/errors.js';
+import { emit, type DecisionHooks, type TargetInfo } from './core/events.js';
+import type { FetchLike } from './core/http.js';
+import { resolveRetryPolicy, retryDelay, type RetryPolicy } from './core/retry.js';
+import { makeTimeoutError, systemClock, type Clock, type RandomSource } from './core/runtime.js';
+import { finalizeAnswers } from './finalize.js';
+import { createProvider, isDecisionProvider, type ProviderConfig } from './providers/index.js';
+import type { DecisionProvider, PreparedRequest, ProviderAnswer, ProviderResponse } from './providers/types.js';
+import { checkLimits, chunkQuestions, prepareRequest, type Prepared } from './questions.js';
+import { configError, formatTarget, parseRoute, type ResolvedTarget, type RouteSpec } from './routing.js';
+import type {
+  Answer,
+  AnswerFor,
+  AnswersFor,
+  AnswersWithRefusalsFor,
+  DecisionInput,
+  DecisionRequest,
+  DecisionResult,
+  Question,
+  QuestionSet,
+  RefusalAnswer,
+  Usage,
+} from './types.js';
+
+// ---------------------------------------------------------------------------
+// Configuration types
+// ---------------------------------------------------------------------------
+
+/**
+ * Asks the next target for a second opinion when a successful answer is not
+ * confident enough. Either a predicate over the result, or a declarative rule:
+ * escalate when any (listed) question's `confidence` is below `minConfidence`.
+ * If no later target produces a non-escalated answer, the most recent
+ * successful answer is returned (failures of later targets do not discard it).
+ */
+export type EscalationPolicy =
+  | ((result: UntypedDecisionResult) => boolean)
+  | { minConfidence: number; questions?: readonly string[] };
+
+/** A decision result without question-specific typing (refusals possible). */
+export type UntypedDecisionResult = DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>;
+
+export type FallbackPolicy = readonly DecisionErrorCode[] | ((error: DecisionError) => boolean);
+
+export interface DecisionClientSettings {
+  /** Retry policy per target (before falling back). */
+  retry: RetryPolicy;
+  circuitBreaker: CircuitBreakerPolicy;
+  /** Budget for a whole `decide()` call across all retries and fallbacks. Default 60 000 ms. */
+  timeoutMs: number | undefined;
+  /** Budget for a single HTTP attempt. Default 15 000 ms. */
+  attemptTimeoutMs: number;
+  /**
+   * Which errors move on to the next target. Default: every error except
+   * `aborted` (availability first: a request one provider rejects — e.g. an
+   * unknown model id — may well succeed on another).
+   */
+  fallbackOn: FallbackPolicy;
+  escalate: EscalationPolicy | undefined;
+  /** Return per-question refusals instead of treating them as failures. Default false. */
+  allowRefusals: boolean;
+  /** Concurrent requests when questions exceed a target's per-request limit. Default 4. */
+  maxConcurrentChunks: number;
+}
+
+export interface DecisionClientConfig {
+  /** Provider instances by name: declarative configs or custom `DecisionProvider` objects. */
+  providers: Record<string, ProviderConfig | DecisionProvider>;
+  /** Default route: primary first, then fallbacks. Required unless `defaultRoute` names one of `routes`. */
+  route?: RouteSpec;
+  /** Named routes selectable per call (`{ route: 'cheap' }`) or at runtime (`useRoute`). */
+  routes?: Record<string, RouteSpec>;
+  /** Name of the route in `routes` to use when `route` is not given. */
+  defaultRoute?: string;
+  retry?: Partial<RetryPolicy>;
+  circuitBreaker?: Partial<CircuitBreakerPolicy>;
+  timeoutMs?: number | undefined;
+  attemptTimeoutMs?: number;
+  fallbackOn?: FallbackPolicy;
+  escalate?: EscalationPolicy;
+  allowRefusals?: boolean;
+  maxConcurrentChunks?: number;
+  hooks?: DecisionHooks | readonly DecisionHooks[];
+  /** Custom fetch (proxies, instrumentation, tests). Defaults to `globalThis.fetch`. */
+  fetch?: FetchLike;
+  /** Time source (tests). */
+  clock?: Clock;
+  /** Randomness for backoff jitter (tests). */
+  random?: RandomSource;
+}
+
+export interface DecideOptions {
+  /** A route name, a target list, or a `"provider/model, ..."` string. */
+  route?: RouteSpec;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  attemptTimeoutMs?: number;
+  retry?: Partial<RetryPolicy>;
+  escalate?: EscalationPolicy | false;
+  allowRefusals?: boolean;
+}
+
+export interface TargetStatus {
+  label: string;
+  provider: string;
+  model: string | undefined;
+  enabled: boolean;
+  circuit: CircuitSnapshot;
+}
+
+export interface ClientStatus {
+  routeName: string | undefined;
+  route: string[];
+  routes: Record<string, string[]>;
+  providers: string[];
+  disabled: string[];
+  targets: TargetStatus[];
+}
+
+type RouteRef = { kind: 'named'; name: string } | { kind: 'inline'; targets: ResolvedTarget[] };
+
+// ---------------------------------------------------------------------------
+// Client
+// ---------------------------------------------------------------------------
+
+const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 15_000;
+
+let requestCounter = 0;
+
+/**
+ * Routes decision requests across providers with retries, circuit breaking,
+ * fallbacks and optional confidence-based escalation. All routing state can
+ * be changed at runtime; in-flight calls keep the route they started with.
+ */
+export class DecisionClient {
+  private readonly providers = new Map<string, DecisionProvider>();
+  private readonly providerConfigs = new Map<string, ProviderConfig | DecisionProvider>();
+  private readonly routes = new Map<string, ResolvedTarget[]>();
+  private active: RouteRef;
+  private readonly disabled = new Set<string>();
+  private readonly circuits = new Map<string, CircuitBreaker>();
+  private readonly hooks: DecisionHooks[] = [];
+  private settings: DecisionClientSettings;
+  private readonly fetchImpl: FetchLike;
+  private readonly clock: Clock;
+  private readonly random: RandomSource;
+
+  constructor(config: DecisionClientConfig) {
+    if (typeof config !== 'object' || config === null) throw configError('config must be an object');
+    this.clock = config.clock ?? systemClock;
+    this.random = config.random ?? Math.random;
+    const f = config.fetch ?? (globalThis.fetch as FetchLike | undefined);
+    if (!f) throw configError('no fetch implementation available; pass `fetch` in the config');
+    this.fetchImpl = config.fetch ?? ((input, init) => globalThis.fetch(input, init));
+
+    this.settings = {
+      retry: resolveRetryPolicy(config.retry),
+      circuitBreaker: { ...DEFAULT_CIRCUIT_POLICY, ...stripUndefined(config.circuitBreaker) },
+      timeoutMs: 'timeoutMs' in config ? config.timeoutMs : DEFAULT_TIMEOUT_MS,
+      attemptTimeoutMs: config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
+      fallbackOn: config.fallbackOn ?? ((error) => error.code !== 'aborted'),
+      escalate: config.escalate,
+      allowRefusals: config.allowRefusals ?? false,
+      maxConcurrentChunks: config.maxConcurrentChunks ?? 4,
+    };
+    validateSettings(this.settings);
+
+    if (!config.providers || typeof config.providers !== 'object' || Object.keys(config.providers).length === 0) {
+      throw configError('at least one provider must be configured');
+    }
+    for (const [name, provider] of Object.entries(config.providers)) this.installProvider(name, provider);
+
+    for (const [name, route] of Object.entries(config.routes ?? {})) this.routes.set(name, this.checkRoute(parseRoute(route)));
+
+    if (config.route !== undefined) {
+      this.active = { kind: 'inline', targets: this.checkRoute(parseRoute(config.route)) };
+    } else if (config.defaultRoute !== undefined) {
+      if (!this.routes.has(config.defaultRoute)) throw configError(`defaultRoute "${config.defaultRoute}" is not defined in routes`);
+      this.active = { kind: 'named', name: config.defaultRoute };
+    } else if (Object.keys(config.providers).length === 1) {
+      this.active = { kind: 'inline', targets: [{ provider: Object.keys(config.providers)[0]!, model: undefined }] };
+    } else {
+      throw configError('a `route` (or `defaultRoute`) is required when more than one provider is configured');
+    }
+
+    const hooks = config.hooks;
+    if (hooks) this.hooks.push(...(Array.isArray(hooks) ? hooks : [hooks as DecisionHooks]));
+  }
+
+  // -------------------------------------------------------------------------
+  // Decisions
+  // -------------------------------------------------------------------------
+
+  /**
+   * Asks the questions about the input and returns typed, normalized answers.
+   * Throws a `DecisionError` (with `attempts`) when no target could answer.
+   */
+  decide<const Q extends QuestionSet>(
+    request: DecisionRequest<Q>,
+    options: DecideOptions & { allowRefusals: true },
+  ): Promise<DecisionResult<Q, AnswersWithRefusalsFor<Q>>>;
+  decide<const Q extends QuestionSet>(request: DecisionRequest<Q>, options?: DecideOptions): Promise<DecisionResult<Q>>;
+  async decide<const Q extends QuestionSet>(
+    request: DecisionRequest<Q>,
+    options: DecideOptions = {},
+  ): Promise<DecisionResult<Q, AnswersFor<Q> | AnswersWithRefusalsFor<Q>>> {
+    const result = await this.execute(request.input, request.questions, options);
+    return result as unknown as DecisionResult<Q, AnswersFor<Q>>;
+  }
+
+  /** Asks a single question and returns just its answer. */
+  async ask<const Qn extends Question>(
+    input: DecisionInput,
+    question: Qn,
+    options: Omit<DecideOptions, 'allowRefusals'> = {},
+  ): Promise<AnswerFor<Qn>> {
+    const result = await this.execute(input, { answer: question }, { ...options, allowRefusals: false });
+    return result.answers['answer'] as AnswerFor<Qn>;
+  }
+
+  // -------------------------------------------------------------------------
+  // Runtime configuration
+  // -------------------------------------------------------------------------
+
+  /** Replaces the active route (primary first). */
+  setRoute(route: RouteSpec): this {
+    this.active = { kind: 'inline', targets: this.checkRoute(parseRoute(route)) };
+    return this;
+  }
+
+  /** Activates a named route. */
+  useRoute(name: string): this {
+    if (!this.routes.has(name)) throw configError(`unknown route "${name}"`);
+    this.active = { kind: 'named', name };
+    return this;
+  }
+
+  /** Adds or replaces a named route. */
+  defineRoute(name: string, route: RouteSpec): this {
+    this.routes.set(name, this.checkRoute(parseRoute(route)));
+    return this;
+  }
+
+  removeRoute(name: string): this {
+    if (this.active.kind === 'named' && this.active.name === name) throw configError(`route "${name}" is active`);
+    this.routes.delete(name);
+    return this;
+  }
+
+  /** Makes `target` the primary; it is moved to the front (or inserted) and the rest keep their order. */
+  setPrimary(target: RouteSpec extends infer _ ? string | ResolvedTarget | import('./routing.js').TargetConfig : never): this {
+    const [primary] = parseRoute([target as string]);
+    const rest = this.activeTargets().filter((t) => !(t.provider === primary!.provider && t.model === primary!.model));
+    return this.setRouteTargets([primary!, ...rest]);
+  }
+
+  /** Keeps the current primary and replaces everything after it. */
+  setFallbacks(fallbacks: RouteSpec): this {
+    const [primary] = this.activeTargets();
+    const rest = typeof fallbacks === 'string' && fallbacks.trim() === '' ? [] : parseRoute(fallbacks);
+    return this.setRouteTargets([primary!, ...rest]);
+  }
+
+  /** Adds a provider instance at runtime. */
+  addProvider(name: string, provider: ProviderConfig | DecisionProvider): this {
+    if (this.providers.has(name)) throw configError(`provider "${name}" already exists; use updateProvider`);
+    this.installProvider(name, provider);
+    return this;
+  }
+
+  /**
+   * Updates a provider. With a config object the change is shallow-merged into
+   * the existing config (e.g. `{ apiKey: newKey }` to rotate a key) and the
+   * provider is rebuilt; with a `DecisionProvider` instance it is replaced.
+   * Circuit breakers of the provider are reset.
+   */
+  updateProvider(name: string, update: Partial<ProviderConfig> | DecisionProvider): this {
+    const current = this.providerConfigs.get(name);
+    if (!current) throw configError(`unknown provider "${name}"`);
+    let next: ProviderConfig | DecisionProvider;
+    if (isDecisionProvider(update)) next = update;
+    else if (isDecisionProvider(current)) throw configError(`provider "${name}" is a custom instance; pass a new instance`);
+    else next = { ...current, ...update } as ProviderConfig;
+    this.installProvider(name, next);
+    this.resetCircuits(name);
+    return this;
+  }
+
+  /** Removes a provider. Fails if a route still references it, unless `prune` drops those targets. */
+  removeProvider(name: string, options: { prune?: boolean } = {}): this {
+    if (!this.providers.has(name)) return this;
+    const uses = (targets: ResolvedTarget[]) => targets.some((t) => t.provider === name);
+    const referencing = [
+      ...(this.active.kind === 'inline' && uses(this.active.targets) ? ['<active route>'] : []),
+      ...[...this.routes].filter(([, targets]) => uses(targets)).map(([n]) => n),
+    ];
+    if (referencing.length && !options.prune) {
+      throw configError(`provider "${name}" is used by route(s) ${referencing.join(', ')}; pass { prune: true } to drop those targets`);
+    }
+    if (options.prune) {
+      const pruned = (targets: ResolvedTarget[], label: string) => {
+        const left = targets.filter((t) => t.provider !== name);
+        if (left.length === 0) throw configError(`removing provider "${name}" would leave ${label} empty`);
+        return left;
+      };
+      const nextActive = this.active.kind === 'inline' ? pruned(this.active.targets, 'the active route') : undefined;
+      const nextRoutes = [...this.routes].map(([n, t]) => [n, uses(t) ? pruned(t, `route "${n}"`) : t] as const);
+      if (nextActive) this.active = { kind: 'inline', targets: nextActive };
+      for (const [n, t] of nextRoutes) this.routes.set(n, t);
+    }
+    this.providers.delete(name);
+    this.providerConfigs.delete(name);
+    this.resetCircuits(name);
+    return this;
+  }
+
+  /** Temporarily skips a provider (`"jev"`) or one target (`"jev/jev-1.14.0"`). */
+  disable(providerOrTarget: string): this {
+    this.disabled.add(providerOrTarget.trim());
+    return this;
+  }
+
+  enable(providerOrTarget: string): this {
+    this.disabled.delete(providerOrTarget.trim());
+    return this;
+  }
+
+  /** Adjusts policies at runtime; omitted fields keep their current value. */
+  configure(patch: Partial<Omit<DecisionClientConfig, 'providers' | 'route' | 'routes' | 'defaultRoute' | 'hooks' | 'fetch' | 'clock' | 'random'>>): this {
+    const next: DecisionClientSettings = { ...this.settings };
+    if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
+    if (patch.circuitBreaker) next.circuitBreaker = { ...this.settings.circuitBreaker, ...stripUndefined(patch.circuitBreaker) };
+    if ('timeoutMs' in patch) next.timeoutMs = patch.timeoutMs;
+    if (patch.attemptTimeoutMs !== undefined) next.attemptTimeoutMs = patch.attemptTimeoutMs;
+    if (patch.fallbackOn !== undefined) next.fallbackOn = patch.fallbackOn;
+    if ('escalate' in patch) next.escalate = patch.escalate;
+    if (patch.allowRefusals !== undefined) next.allowRefusals = patch.allowRefusals;
+    if (patch.maxConcurrentChunks !== undefined) next.maxConcurrentChunks = patch.maxConcurrentChunks;
+    validateSettings(next);
+    this.settings = next;
+    for (const breaker of this.circuits.values()) breaker.updatePolicy(next.circuitBreaker);
+    return this;
+  }
+
+  /** Subscribes to routing events; returns an unsubscribe function. */
+  on(hooks: DecisionHooks): () => void {
+    this.hooks.push(hooks);
+    return () => {
+      const i = this.hooks.indexOf(hooks);
+      if (i !== -1) this.hooks.splice(i, 1);
+    };
+  }
+
+  /** Closes circuit breakers: all, one provider's, or one target's (`"provider/model"`). */
+  resetCircuits(providerOrTarget?: string): this {
+    for (const [label, breaker] of this.circuits) {
+      if (providerOrTarget === undefined || label === providerOrTarget || label.startsWith(`${providerOrTarget}/`)) {
+        breaker.reset();
+      }
+    }
+    return this;
+  }
+
+  /** A snapshot of routing state for dashboards and health checks. */
+  status(): ClientStatus {
+    const describe = (targets: ResolvedTarget[]) => targets.map((t) => this.label(t));
+    const active = this.activeTargets();
+    const targets = new Map<string, ResolvedTarget>();
+    for (const t of [...active, ...[...this.routes.values()].flat()]) targets.set(this.label(t), t);
+    return {
+      routeName: this.active.kind === 'named' ? this.active.name : undefined,
+      route: describe(active),
+      routes: Object.fromEntries([...this.routes].map(([n, t]) => [n, describe(t)])),
+      providers: [...this.providers.keys()],
+      disabled: [...this.disabled],
+      targets: [...targets.entries()].map(([label, t]) => ({
+        label,
+        provider: t.provider,
+        model: this.resolveModel(t),
+        enabled: !this.isDisabled(t),
+        circuit: this.circuits.get(label)?.snapshot() ?? { state: 'closed', consecutiveFailures: 0 },
+      })),
+    };
+  }
+
+  /** The provider instance registered under `name` (e.g. to call provider-specific helpers). */
+  getProvider(name: string): DecisionProvider | undefined {
+    return this.providers.get(name);
+  }
+
+  // -------------------------------------------------------------------------
+  // Internals: configuration
+  // -------------------------------------------------------------------------
+
+  private installProvider(name: string, provider: ProviderConfig | DecisionProvider): void {
+    if (!name || name.includes('/') || name.trim() !== name) {
+      throw configError(`invalid provider name "${name}" (must be non-empty, without "/" or surrounding spaces)`);
+    }
+    const instance = isDecisionProvider(provider) ? provider : createProvider(name, provider);
+    this.providers.set(name, instance);
+    this.providerConfigs.set(name, provider);
+  }
+
+  private checkRoute(targets: ResolvedTarget[]): ResolvedTarget[] {
+    for (const t of targets) {
+      if (!this.providers.has(t.provider)) {
+        throw configError(`route references unknown provider "${t.provider}" (known: ${[...this.providers.keys()].join(', ')})`);
+      }
+      if (t.attemptTimeoutMs !== undefined && !(t.attemptTimeoutMs > 0)) {
+        throw configError(`target "${formatTarget(t)}": attemptTimeoutMs must be positive`);
+      }
+    }
+    return targets;
+  }
+
+  private setRouteTargets(targets: ResolvedTarget[]): this {
+    this.active = { kind: 'inline', targets: this.checkRoute(dedupe(targets)) };
+    return this;
+  }
+
+  private activeTargets(): ResolvedTarget[] {
+    return this.active.kind === 'named' ? (this.routes.get(this.active.name) ?? []) : this.active.targets;
+  }
+
+  private resolveRouteOption(route: RouteSpec | undefined): ResolvedTarget[] {
+    if (route === undefined) return this.activeTargets();
+    if (typeof route === 'string' && this.routes.has(route.trim())) return this.routes.get(route.trim())!;
+    return this.checkRoute(parseRoute(route));
+  }
+
+  private resolveModel(target: ResolvedTarget): string | undefined {
+    return target.model ?? this.providers.get(target.provider)?.defaultModel;
+  }
+
+  private label(target: ResolvedTarget): string {
+    return formatTarget({ provider: target.provider, model: this.resolveModel(target) });
+  }
+
+  private isDisabled(target: ResolvedTarget): boolean {
+    return this.disabled.has(target.provider) || this.disabled.has(this.label(target));
+  }
+
+  private circuitFor(label: string): CircuitBreaker {
+    let breaker = this.circuits.get(label);
+    if (!breaker) {
+      breaker = new CircuitBreaker(this.settings.circuitBreaker, () => this.clock.now());
+      this.circuits.set(label, breaker);
+    }
+    return breaker;
+  }
+
+  // -------------------------------------------------------------------------
+  // Internals: execution
+  // -------------------------------------------------------------------------
+
+  private async execute(
+    input: DecisionInput,
+    questions: QuestionSet,
+    options: DecideOptions,
+  ): Promise<DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>> {
+    const started = this.clock.now();
+    const requestId = `dk_${(++requestCounter).toString(36)}_${Math.floor(this.random() * 1e9).toString(36)}`;
+    const settings = this.settings;
+    const attempts: AttemptRecord[] = [];
+
+    const fail = (error: DecisionError): never => {
+      error.attempts = attempts;
+      emit(this.hooks, 'onFailure', { requestId, error, totalDurationMs: this.clock.now() - started });
+      throw error;
+    };
+
+    let prepared: Prepared;
+    let targets: ResolvedTarget[];
+    try {
+      prepared = prepareRequest(input, questions);
+      targets = this.resolveRouteOption(options.route);
+    } catch (error) {
+      return fail(toDecisionError(error));
+    }
+
+    const escalate = options.escalate === false ? undefined : (options.escalate ?? settings.escalate);
+    const allowRefusals = options.allowRefusals ?? settings.allowRefusals;
+    const timeoutMs = options.timeoutMs ?? settings.timeoutMs;
+
+    // Overall deadline, linked with the caller's signal.
+    const deadline = new AbortController();
+    const cancelDeadline =
+      timeoutMs !== undefined
+        ? this.clock.setTimer(() => deadline.abort(makeTimeoutError(`decide() exceeded its ${timeoutMs} ms budget`)), timeoutMs)
+        : () => {};
+    const callSignal = anySignal([options.signal, deadline.signal]);
+    const interrupted = (): DecisionError | undefined => {
+      if (options.signal?.aborted) {
+        return new DecisionError({ code: 'aborted', message: 'The decision request was aborted', cause: options.signal.reason });
+      }
+      if (deadline.signal.aborted) {
+        return new DecisionError({ code: 'timeout', message: `decide() exceeded its ${timeoutMs} ms budget`, retryable: false });
+      }
+      return undefined;
+    };
+
+    let escalated: DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>> | undefined;
+    try {
+      for (let index = 0; index < targets.length; index++) {
+        const target = targets[index]!;
+        const outcome = await this.runTarget({
+          target,
+          index,
+          prepared,
+          requestId,
+          attempts,
+          signal: callSignal.signal,
+          interrupted,
+          allowRefusals,
+          retry: resolveRetryPolicy(settings.retry, target.retry, options.retry),
+          attemptTimeoutMs: options.attemptTimeoutMs ?? target.attemptTimeoutMs ?? settings.attemptTimeoutMs,
+          maxConcurrentChunks: settings.maxConcurrentChunks,
+        });
+        const stop = interrupted();
+        if (stop) return fail(stop);
+
+        if (outcome.ok) {
+          const result = { ...outcome.result, attempts, durationMs: this.clock.now() - started };
+          const next = this.nextEnabled(targets, index + 1);
+          if (escalate && next && shouldEscalate(escalate, result)) {
+            const last = [...attempts].reverse().find((a) => a.target === result.target && !a.error);
+            if (last) last.escalated = true;
+            emit(this.hooks, 'onEscalate', { requestId, from: info(result), to: this.info(next) });
+            escalated = result;
+            continue;
+          }
+          emit(this.hooks, 'onSuccess', {
+            requestId,
+            target: info(result),
+            attempt: outcome.attempt,
+            targetIndex: index,
+            durationMs: outcome.durationMs,
+            totalDurationMs: result.durationMs,
+          });
+          return result;
+        }
+
+        const error = outcome.error;
+        if (!outcome.skipped && !this.shouldFallback(error, settings)) {
+          if (escalated) return this.finishEscalated(escalated, requestId, started);
+          return fail(error);
+        }
+        const next = this.nextEnabled(targets, index + 1);
+        if (next && !outcome.skipped) {
+          emit(this.hooks, 'onFallback', { requestId, from: this.info(target), to: this.info(next), error });
+        }
+      }
+      if (escalated) return this.finishEscalated(escalated, requestId, started);
+      return fail(new AllTargetsFailedError(attempts));
+    } finally {
+      cancelDeadline();
+      callSignal.dispose();
+    }
+  }
+
+  private finishEscalated(
+    result: DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>,
+    requestId: string,
+    started: number,
+  ): DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>> {
+    const final = { ...result, durationMs: this.clock.now() - started };
+    const record = [...final.attempts].reverse().find((a) => a.target === final.target && a.escalated);
+    emit(this.hooks, 'onSuccess', {
+      requestId,
+      target: info(final),
+      attempt: record?.attempt ?? 1,
+      targetIndex: -1,
+      durationMs: record?.durationMs ?? 0,
+      totalDurationMs: final.durationMs,
+    });
+    return final;
+  }
+
+  private nextEnabled(targets: ResolvedTarget[], from: number): ResolvedTarget | undefined {
+    return targets.slice(from).find((t) => !this.isDisabled(t));
+  }
+
+  private info(target: ResolvedTarget): TargetInfo {
+    const model = this.resolveModel(target) ?? '';
+    return { label: this.label(target), provider: target.provider, model };
+  }
+
+  private shouldFallback(error: DecisionError, settings: DecisionClientSettings): boolean {
+    if (error.code === 'aborted') return false;
+    const policy = settings.fallbackOn;
+    try {
+      return typeof policy === 'function' ? policy(error) : policy.includes(error.code);
+    } catch {
+      return false;
+    }
+  }
+
+  private async runTarget(run: TargetRun): Promise<TargetOutcome> {
+    const { target, index, requestId, attempts } = run;
+    const provider = this.providers.get(target.provider);
+    const model = this.resolveModel(target);
+    const label = this.label(target);
+    const targetInfo: TargetInfo = { label, provider: target.provider, model: model ?? '' };
+
+    const skip = (code: DecisionErrorCode, message: string): TargetOutcome => {
+      const error = new DecisionError({ code, message, provider: target.provider, ...(model !== undefined && { model }), retryable: false });
+      attempts.push({ target: label, provider: target.provider, model: model ?? '', attempt: 0, durationMs: 0, error, skipped: true });
+      emit(this.hooks, 'onTargetSkipped', { requestId, target: targetInfo, targetIndex: index, reason: error });
+      return { ok: false, skipped: true, error };
+    };
+
+    if (this.isDisabled(target)) return skip('configuration', `target ${label} is disabled`);
+    if (!provider) return skip('configuration', `provider "${target.provider}" is not configured`);
+    if (!model) return skip('configuration', `no model given for ${target.provider} and it has no default model`);
+
+    let limits;
+    try {
+      limits = provider.limits(model);
+    } catch (error) {
+      return skip('configuration', `limits() failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const problem = checkLimits(run.prepared, limits);
+    if (problem) return skip('unsupported', `${label} cannot serve this request: ${problem}`);
+
+    const breaker = this.circuitFor(label);
+    if (!breaker.tryAcquire()) {
+      const snap = breaker.snapshot();
+      return skip('circuit_open', `circuit for ${label} is open${snap.retryAt !== undefined ? ` until t=${snap.retryAt}` : ''}`);
+    }
+
+    const chunks = chunkQuestions(run.prepared, Math.max(1, limits.maxQuestions));
+    const targetAbort = new AbortController();
+    const linked = anySignal([run.signal, targetAbort.signal]);
+    const started = this.clock.now();
+    try {
+      const responses = await mapLimit(chunks, run.maxConcurrentChunks, async (chunk, chunkIndex) => {
+        try {
+          return await this.runChunk(run, provider, model, targetInfo, chunk, chunks.length > 1 ? chunkIndex : undefined, linked.signal);
+        } catch (error) {
+          targetAbort.abort(error);
+          throw error;
+        }
+      });
+      const merged = mergeResponses(responses);
+      const warnings = [...merged.warnings];
+      const { answers, refusals } = finalizeAnswers(run.prepared.plan, merged.answers, {
+        provider: target.provider,
+        model: merged.model ?? model,
+        allowRefusals: run.allowRefusals,
+        warnings,
+      });
+      breaker.recordSuccess();
+      const lastAttempt = [...attempts].reverse().find((a) => a.target === label);
+      return {
+        ok: true,
+        attempt: lastAttempt?.attempt ?? 1,
+        durationMs: this.clock.now() - started,
+        result: {
+          answers,
+          refusals,
+          provider: target.provider,
+          model: merged.model ?? model,
+          target: label,
+          usage: merged.usage,
+          attempts,
+          durationMs: 0,
+          requestIds: merged.requestIds,
+          warnings,
+          raw: merged.raw,
+        },
+      };
+    } catch (thrown) {
+      const error = run.interrupted() ?? toDecisionError(thrown, { provider: target.provider, model });
+      if (error.code === 'aborted' || (error.code === 'timeout' && run.interrupted())) breaker.release();
+      else breaker.recordFailure(error);
+      // Errors raised after the HTTP round-trip (e.g. finalization) are not in `attempts` yet.
+      if (!attempts.some((a) => a.error === error)) {
+        attempts.push({ target: label, provider: target.provider, model, attempt: 0, durationMs: this.clock.now() - started, error });
+      }
+      return { ok: false, skipped: false, error };
+    } finally {
+      linked.dispose();
+    }
+  }
+
+  private async runChunk(
+    run: TargetRun,
+    provider: DecisionProvider,
+    model: string,
+    target: TargetInfo,
+    chunk: PreparedRequest,
+    chunkIndex: number | undefined,
+    signal: AbortSignal,
+  ): Promise<ProviderResponse> {
+    for (let attempt = 1; ; attempt++) {
+      const stop = run.interrupted();
+      if (stop) throw stop;
+      if (signal.aborted) throw signal.reason;
+      emit(this.hooks, 'onAttempt', { requestId: run.requestId, target, attempt, targetIndex: run.index });
+
+      const attemptAbort = new AbortController();
+      const cancelTimer = this.clock.setTimer(
+        () => attemptAbort.abort(makeTimeoutError(`attempt timed out after ${run.attemptTimeoutMs} ms`)),
+        run.attemptTimeoutMs,
+      );
+      const attemptSignal = anySignal([signal, attemptAbort.signal]);
+      const started = this.clock.now();
+      let error: DecisionError;
+      try {
+        const response = await provider.decide(chunk, {
+          model,
+          signal: attemptSignal.signal,
+          fetch: this.fetchImpl,
+          attempt,
+          now: () => this.clock.now(),
+        });
+        checkComplete(response, chunk, target);
+        run.attempts.push({
+          target: target.label,
+          provider: target.provider,
+          model,
+          attempt,
+          durationMs: this.clock.now() - started,
+          ...(chunkIndex !== undefined && { chunk: chunkIndex }),
+        });
+        return response;
+      } catch (thrown) {
+        const interrupted = run.interrupted();
+        if (interrupted) throw interrupted;
+        if (signal.aborted && !attemptAbort.signal.aborted) throw thrown; // a sibling chunk failed
+        error = attemptAbort.signal.aborted
+          ? new DecisionError({
+              code: 'timeout',
+              message: `${target.label}: attempt timed out after ${run.attemptTimeoutMs} ms`,
+              provider: target.provider,
+              model,
+            })
+          : toDecisionError(thrown, { provider: target.provider, model });
+      } finally {
+        cancelTimer();
+        attemptSignal.dispose();
+      }
+
+      const durationMs = this.clock.now() - started;
+      run.attempts.push({
+        target: target.label,
+        provider: target.provider,
+        model,
+        attempt,
+        durationMs,
+        error,
+        ...(chunkIndex !== undefined && { chunk: chunkIndex }),
+      });
+      let delay = retryDelay(run.retry, error, attempt - 1, this.random);
+      const remaining = this.remainingBudget(run);
+      if (delay !== undefined && remaining !== undefined && delay >= remaining) delay = undefined;
+      emit(this.hooks, 'onAttemptFailed', {
+        requestId: run.requestId,
+        target,
+        attempt,
+        targetIndex: run.index,
+        error,
+        durationMs,
+        ...(delay !== undefined && { retryInMs: delay }),
+      });
+      if (delay === undefined) throw error;
+      try {
+        await this.clock.sleep(delay, signal);
+      } catch (sleepError) {
+        throw run.interrupted() ?? sleepError;
+      }
+    }
+  }
+
+  private remainingBudget(_run: TargetRun): number | undefined {
+    // The deadline timer aborts in-flight work; sleeping past it is pointless
+    // but harmless, so no separate bookkeeping is needed here.
+    return undefined;
+  }
+}
+
+/** Shorthand for `new DecisionClient(config)`. */
+export function createDecisionClient(config: DecisionClientConfig): DecisionClient {
+  return new DecisionClient(config);
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+interface TargetRun {
+  target: ResolvedTarget;
+  index: number;
+  prepared: Prepared;
+  requestId: string;
+  attempts: AttemptRecord[];
+  signal: AbortSignal;
+  interrupted: () => DecisionError | undefined;
+  allowRefusals: boolean;
+  retry: RetryPolicy;
+  attemptTimeoutMs: number;
+  maxConcurrentChunks: number;
+}
+
+type TargetOutcome =
+  | {
+      ok: true;
+      attempt: number;
+      durationMs: number;
+      result: DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>;
+    }
+  | { ok: false; skipped: boolean; error: DecisionError };
+
+function info(result: { provider: string; model: string; target: string }): TargetInfo {
+  return { label: result.target, provider: result.provider, model: result.model };
+}
+
+function shouldEscalate(policy: EscalationPolicy, result: UntypedDecisionResult): boolean {
+  try {
+    if (typeof policy === 'function') return policy(result);
+    const ids = policy.questions ?? Object.keys(result.answers);
+    return ids.some((id) => {
+      const answer = result.answers[id];
+      if (!answer || answer.type === 'refusal') return true;
+      if (answer.type === 'multi') {
+        return Object.values(answer.probabilities).some((p) => Math.max(p, 1 - p) < policy.minConfidence);
+      }
+      return answer.confidence < policy.minConfidence;
+    });
+  } catch {
+    return false;
+  }
+}
+
+function checkComplete(response: ProviderResponse, chunk: PreparedRequest, target: TargetInfo): void {
+  if (!response || typeof response !== 'object' || typeof response.answers !== 'object' || response.answers === null) {
+    throw new DecisionError({
+      code: 'invalid_response',
+      message: `${target.label}: provider returned no answers object`,
+      provider: target.provider,
+      model: target.model,
+      retryable: true,
+    });
+  }
+  const missing = chunk.questions.filter(([id]) => !(id in response.answers)).map(([id]) => id);
+  if (missing.length) {
+    throw new DecisionError({
+      code: 'invalid_response',
+      message: `${target.label}: response is missing answers for ${missing.map((m) => JSON.stringify(m)).join(', ')}`,
+      provider: target.provider,
+      model: target.model,
+      retryable: true,
+      body: response.raw,
+    });
+  }
+}
+
+function mergeResponses(responses: ProviderResponse[]): {
+  answers: Record<string, ProviderAnswer>;
+  model: string | undefined;
+  usage: Usage;
+  requestIds: string[];
+  warnings: string[];
+  raw: unknown[];
+} {
+  const answers: Record<string, ProviderAnswer> = {};
+  const usage: Usage = {};
+  const add = (key: keyof Usage, value: number | undefined) => {
+    if (value !== undefined) usage[key] = (usage[key] ?? 0) + value;
+  };
+  let model: string | undefined;
+  const requestIds: string[] = [];
+  const warnings: string[] = [];
+  for (const r of responses) {
+    Object.assign(answers, r.answers);
+    model ??= r.model;
+    add('inputTokens', r.usage?.inputTokens);
+    add('outputTokens', r.usage?.outputTokens);
+    add('totalTokens', r.usage?.totalTokens);
+    if (r.requestId) requestIds.push(r.requestId);
+    if (r.warnings) warnings.push(...r.warnings);
+  }
+  return { answers, model, usage, requestIds, warnings, raw: responses.map((r) => r.raw) };
+}
+
+/** Runs `fn` over items with bounded concurrency; rejects on the first failure. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  if (items.length === 1) return [await fn(items[0]!, 0)];
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await fn(items[i]!, i);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker);
+  const settled = await Promise.allSettled(workers);
+  const rejection = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+  if (rejection) throw firstMeaningful(settled, rejection.reason);
+  return results;
+}
+
+/** Prefers the root-cause error over sibling aborts it triggered. */
+function firstMeaningful(settled: PromiseSettledResult<void>[], fallback: unknown): unknown {
+  for (const s of settled) {
+    if (s.status === 'rejected' && s.reason instanceof DecisionError) return s.reason;
+  }
+  return fallback;
+}
+
+/** Combines abort signals; `dispose` detaches listeners. */
+function anySignal(signals: ReadonlyArray<AbortSignal | undefined>): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const live = signals.filter((s): s is AbortSignal => s !== undefined);
+  const already = live.find((s) => s.aborted);
+  if (already) {
+    controller.abort(already.reason);
+    return { signal: controller.signal, dispose: () => {} };
+  }
+  const listeners: Array<() => void> = [];
+  for (const s of live) {
+    const onAbort = (): void => controller.abort(s.reason);
+    s.addEventListener('abort', onAbort, { once: true });
+    listeners.push(() => s.removeEventListener('abort', onAbort));
+  }
+  return { signal: controller.signal, dispose: () => listeners.forEach((off) => off()) };
+}
+
+function dedupe(targets: ResolvedTarget[]): ResolvedTarget[] {
+  const seen = new Set<string>();
+  return targets.filter((t) => {
+    const key = `${t.provider}/${t.model ?? ''}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function stripUndefined<T extends object>(value: T | undefined): Partial<T> {
+  if (!value) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+function validateSettings(s: DecisionClientSettings): void {
+  const positive = (name: string, v: number | undefined, allowUndefined = false) => {
+    if (v === undefined && allowUndefined) return;
+    if (typeof v !== 'number' || !(v > 0)) throw configError(`${name} must be a positive number`);
+  };
+  positive('timeoutMs', s.timeoutMs, true);
+  positive('attemptTimeoutMs', s.attemptTimeoutMs);
+  positive('maxConcurrentChunks', s.maxConcurrentChunks);
+  if (!Number.isInteger(s.retry.maxRetries) || s.retry.maxRetries < 0) throw configError('retry.maxRetries must be a non-negative integer');
+  if (!(s.circuitBreaker.failureThreshold >= 1)) throw configError('circuitBreaker.failureThreshold must be >= 1');
+  if (typeof s.escalate === 'object' && !(s.escalate.minConfidence >= 0 && s.escalate.minConfidence <= 1)) {
+    throw configError('escalate.minConfidence must be within [0, 1]');
+  }
+}

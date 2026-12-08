@@ -1,0 +1,611 @@
+/**
+ * "System One" adapter: TypeSafe's Jev API and every server that copies it.
+ *
+ * Wire format (snake_case, JSON only):
+ *   POST {base}{path}  { model, state, questions: { [id]: Question }, assets? | images? }
+ *   → { model, answers: { [id]: Answer }, usage: { input_tokens, output_tokens } }
+ *
+ * One adapter serves hosted Jev, OpenRouter, Perplexity and the local servers
+ * (Ollama, Ollaya, llama.cpp, LM Studio, vLLM, SGLang); the per-server
+ * differences live in {@link SYSTEM_ONE_PRESETS}. The request is kept to the
+ * portable core (`model`, `state`, `questions` with `type`/`instructions`/
+ * `criteria`, plus one image field) because vLLM rejects unknown fields and
+ * Ollama requires `instructions`. Responses are parsed permissively: vendor
+ * extras (`id`, `object`, `diagnostics`, `x_label_mass`, noul
+ * `probabilities`/`confidence`, …) are ignored or used when helpful.
+ *
+ * Sources: research/jev.md (official TypeSafe SDKs + OpenAPI-derived schema,
+ * OpenRouter SDK) and research/local.md (each server's own repo/docs).
+ */
+import { DecisionError } from '../core/errors.js';
+import { firstHeader, joinUrl, sendJson } from '../core/http.js';
+import type { HttpResponse } from '../core/http.js';
+import type { InputPart, MediaPart, Modality, Usage } from '../types.js';
+import {
+  errorFromResponse,
+  finiteNumber,
+  inlineMedia,
+  invalidResponse,
+  isRecord,
+  labelWithDescription,
+  mediaUrl,
+  mergeLimits,
+  missingKeyError,
+  resolveKey,
+  tokenCount,
+  wireIds,
+} from './shared.js';
+import type {
+  BaseProviderOptions,
+  DecisionProvider,
+  PreparedQuestion,
+  PreparedRequest,
+  ProviderAnswer,
+  ProviderCallContext,
+  ProviderLimits,
+  ProviderResponse,
+} from './types.js';
+
+/** How images are put on the wire. */
+export type SystemOneImageMode =
+  /** Jev/OpenRouter: placeholder string in `state` + top-level `assets: {ref: {type, format, data_base64}}`. */
+  | 'assets'
+  /** Ollama/SGLang: top-level `images: [base64, …]` (no URLs, no data: prefix). */
+  | 'images-base64'
+  /** llama.cpp/LM Studio/vLLM: top-level `images: ["data:…;base64,…" | url, …]`. */
+  | 'images-data-url'
+  /** Images unsupported: `limits().modalities` excludes `'image'`. */
+  | 'none';
+
+export interface SystemOneProviderOptions extends BaseProviderOptions {
+  /** Endpoint path appended to `baseUrl`. Default `'/v1/systemone'`. */
+  path?: string;
+  /** Default `'assets'` (the Jev convention). */
+  imageMode?: SystemOneImageMode;
+  /**
+   * Fail before sending when no key is configured (hosted APIs). When false,
+   * `Authorization` is sent only if a key exists. Default false.
+   */
+  requireApiKey?: boolean;
+  /** Environment variables checked, in order, when `apiKey` is not set. */
+  envKeys?: readonly string[];
+  /** Jev: send `TypeSafe-Danger-Zone-Long-Context: true` (64k/32k → 262k tokens; slower, less accurate). */
+  longContext?: boolean;
+  /** Response headers holding the request id, checked in order before `x-request-id`. */
+  requestIdHeaders?: readonly string[];
+}
+
+/** A preset's settings; anything given explicitly in the options wins. */
+export interface SystemOnePresetConfig {
+  readonly baseUrl: string;
+  readonly path: string;
+  readonly defaultModel?: string;
+  readonly imageMode: SystemOneImageMode;
+  readonly requireApiKey: boolean;
+  readonly envKeys: readonly string[];
+  readonly requestIdHeaders: readonly string[];
+  /** Merged over the defaults derived from `imageMode`. */
+  readonly limits: Readonly<Partial<ProviderLimits>>;
+}
+
+const PNG_JPEG = ['image/png', 'image/jpeg'] as const;
+
+/**
+ * Known System One servers. Limits use 2 as the minimum for choice options and
+ * score levels everywhere (the core requires ≥2); where a server documents no
+ * question cap, 64 is used (the cap of Ollama and vLLM) — raise it via `limits`.
+ */
+export const SYSTEM_ONE_PRESETS: Readonly<
+  Record<'jev' | 'openrouter' | 'ollama' | 'ollaya' | 'llamacpp' | 'lmstudio' | 'vllm' | 'sglang' | 'perplexity', SystemOnePresetConfig>
+> = {
+  /**
+   * Hosted TypeSafe Jev. 1–32 questions (docs), choice ≤255, score 2–10;
+   * images PNG/JPEG only, inline only, behind the Danger-Zone header.
+   * Request id in `x-typesafe-request-id`. Validation errors are FastAPI 422.
+   */
+  jev: {
+    baseUrl: 'https://api.typesafe.ai',
+    path: '/v1/systemone',
+    defaultModel: 'jev-latest',
+    imageMode: 'assets',
+    requireApiKey: true,
+    envKeys: ['TYPESAFE_API_KEY'],
+    requestIdHeaders: ['x-typesafe-request-id'],
+    limits: { maxQuestions: 32, maxChoiceOptions: 255, maxScoreLevels: 10, imageMimeTypes: PNG_JPEG },
+  },
+  /**
+   * OpenRouter's "System One API" (same schema as its alpha Decisions API).
+   * `assets` accept only `data_base64` + `format`; answers may be `refusal`
+   * (non-TypeSafe upstreams). The generation id is in the body `id`.
+   */
+  openrouter: {
+    baseUrl: 'https://openrouter.ai/api',
+    path: '/v1/systemone',
+    defaultModel: 'typesafe/jev-1.14',
+    imageMode: 'assets',
+    requireApiKey: true,
+    envKeys: ['OPENROUTER_API_KEY'],
+    requestIdHeaders: [],
+    limits: { maxQuestions: 32, maxChoiceOptions: 255, maxScoreLevels: 10, imageMimeTypes: PNG_JPEG },
+  },
+  /**
+   * Ollama ≥0.35 (`:11434`). `instructions` required; 1–64 questions; base64
+   * `images`. Choice allows 2–255 in the schema but the generic compiler most
+   * models use enforces 2–26 (kev: 255) — raise `maxChoiceOptions` per model.
+   * No key locally; Ollama Cloud (`https://ollama.com`) needs OLLAMA_API_KEY.
+   * Errors are `{"error": "msg"}`; validation is 400, not 422.
+   */
+  ollama: {
+    baseUrl: 'http://localhost:11434',
+    path: '/v1/systemone',
+    imageMode: 'images-base64',
+    requireApiKey: false,
+    envKeys: ['OLLAMA_API_KEY'],
+    requestIdHeaders: [],
+    limits: { maxQuestions: 64, maxChoiceOptions: 26, maxScoreLevels: 10 },
+  },
+  /**
+   * Ollaya (`:11435`). 1–256 questions, choice ≤255 (model budgets apply),
+   * score 2–10. No images on `/v1` (only on its native `/api/decide`).
+   * Key only if the daemon sets OLLAYA_API_KEY. 503 `QUEUE_FULL` + Retry-After.
+   */
+  ollaya: {
+    baseUrl: 'http://127.0.0.1:11435',
+    path: '/v1/systemone',
+    imageMode: 'none',
+    requireApiKey: false,
+    envKeys: ['OLLAYA_API_KEY'],
+    requestIdHeaders: ['x-typesafe-request-id'],
+    limits: { maxQuestions: 256, maxChoiceOptions: 255, maxScoreLevels: 10 },
+  },
+  /**
+   * llama.cpp `llama-server`. Port 8080 is the long-standing default used by
+   * the Docker examples; newer READMEs list 9931 — set `baseUrl` accordingly.
+   * Images as data URLs; choice cap is per model (52 openjev, 255 others).
+   * 501 when the loaded model is not a decision model or lacks vision.
+   */
+  llamacpp: {
+    baseUrl: 'http://127.0.0.1:8080',
+    path: '/v1/systemone',
+    imageMode: 'images-data-url',
+    requireApiKey: false,
+    envKeys: ['LLAMA_API_KEY'],
+    requestIdHeaders: [],
+    limits: { maxQuestions: 64, maxChoiceOptions: 255, maxScoreLevels: 10 },
+  },
+  /** LM Studio (`:1234`), llama.cpp-backed: inline base64 data-URL images; model must be loaded. */
+  lmstudio: {
+    baseUrl: 'http://localhost:1234',
+    path: '/v1/systemone',
+    imageMode: 'images-data-url',
+    requireApiKey: false,
+    envKeys: [],
+    requestIdHeaders: [],
+    limits: { maxQuestions: 64, maxChoiceOptions: 255, maxScoreLevels: 10 },
+  },
+  /**
+   * vLLM (`:8000`). Unknown fields → 400 (`extra="forbid"`). 64 questions,
+   * 26 options (labels A–Z; some checkpoints 255), 10 levels. `images` take
+   * URLs or data URLs. Noul answers add `probabilities`/`confidence`.
+   * 501 for models without a read strategy.
+   */
+  vllm: {
+    baseUrl: 'http://localhost:8000',
+    path: '/v1/systemone',
+    imageMode: 'images-data-url',
+    requireApiKey: false,
+    envKeys: ['VLLM_API_KEY'],
+    requestIdHeaders: [],
+    limits: { maxQuestions: 64, maxChoiceOptions: 26, maxScoreLevels: 10, mediaUrls: true },
+  },
+  /**
+   * SGLang (`:30000`). Choice 1–255, score 1–10, base64 `images`; unknown
+   * question keys refused. No request-id header. 422 (FastAPI) / 400.
+   */
+  sglang: {
+    baseUrl: 'http://127.0.0.1:30000',
+    path: '/v1/systemone',
+    imageMode: 'images-base64',
+    requireApiKey: false,
+    envKeys: [],
+    requestIdHeaders: [],
+    limits: { maxQuestions: 64, maxChoiceOptions: 255, maxScoreLevels: 10 },
+  },
+  /**
+   * Perplexity hosted decisions: the Jev body at `/v1/decisions` (secondary
+   * sources: Bifrost PR #8354). Images go into `state` as `image_url` parts,
+   * which no mode here produces, so images are off. The local "Decider for
+   * Mac" serves the same API at `http://127.0.0.1:8080` without a key.
+   */
+  perplexity: {
+    baseUrl: 'https://api.perplexity.ai',
+    path: '/v1/decisions',
+    defaultModel: 'pplx-decider-latest',
+    imageMode: 'none',
+    requireApiKey: true,
+    envKeys: ['PERPLEXITY_API_KEY'],
+    requestIdHeaders: ['x-request-id'],
+    limits: { maxQuestions: 32, maxChoiceOptions: 255, maxScoreLevels: 10 },
+  },
+};
+
+export type SystemOnePreset = keyof typeof SYSTEM_ONE_PRESETS;
+
+/** Sent as `state` when the input holds only images that travel outside `state`. */
+export const IMAGE_ONLY_STATE = '(see attached images)';
+
+const DEFAULT_PATH = '/v1/systemone';
+const BASE_LIMITS: ProviderLimits = {
+  maxQuestions: 32,
+  minChoiceOptions: 2,
+  maxChoiceOptions: 255,
+  minScoreLevels: 2,
+  maxScoreLevels: 10,
+  modalities: ['text', 'json', 'image'],
+  mediaUrls: false,
+};
+
+/** Creates a provider for any server speaking TypeSafe's System One protocol. */
+export function createSystemOneProvider(
+  name: string,
+  options: SystemOneProviderOptions & { preset?: SystemOnePreset },
+): DecisionProvider {
+  let preset: SystemOnePresetConfig | undefined;
+  if (options.preset !== undefined) {
+    preset = Object.hasOwn(SYSTEM_ONE_PRESETS, options.preset) ? SYSTEM_ONE_PRESETS[options.preset] : undefined;
+    if (!preset) {
+      throw new DecisionError({
+        code: 'configuration',
+        message: `Unknown System One preset "${String(options.preset)}" for provider "${name}". Known: ${Object.keys(SYSTEM_ONE_PRESETS).join(', ')}.`,
+        provider: name,
+      });
+    }
+  }
+
+  const baseUrl = options.baseUrl ?? preset?.baseUrl;
+  if (!baseUrl) {
+    throw new DecisionError({
+      code: 'configuration',
+      message: `Provider "${name}" (System One) needs a \`baseUrl\` or a \`preset\`.`,
+      provider: name,
+    });
+  }
+  const url = joinUrl(baseUrl, options.path ?? preset?.path ?? DEFAULT_PATH);
+  const imageMode = options.imageMode ?? preset?.imageMode ?? 'assets';
+  const requireApiKey = options.requireApiKey ?? preset?.requireApiKey ?? false;
+  const envKeys = options.envKeys ?? preset?.envKeys ?? [];
+  const requestIdHeaders = [...(options.requestIdHeaders ?? preset?.requestIdHeaders ?? []), 'x-request-id'];
+  const limits = resolveLimits(imageMode, preset?.limits, options.limits);
+  const extraHeaders = options.headers ?? {};
+  const hasAuthHeader = Object.keys(extraHeaders).some((k) => k.toLowerCase() === 'authorization');
+
+  async function decide(request: PreparedRequest, ctx: ProviderCallContext): Promise<ProviderResponse> {
+    const model = ctx.model;
+    const ids = wireIds(request.questions.map(([id]) => id));
+
+    const key = await resolveKey(options.apiKey, envKeys);
+    if (requireApiKey && !key && !hasAuthHeader) throw missingKeyError(name, model, envKeys);
+
+    const questions = Object.fromEntries(
+      request.questions.map(([id, q]) => [ids.toWire.get(id) ?? id, toWireQuestion(q)]),
+    );
+    const input = buildInput(request, imageMode, { provider: name, model });
+    const body: Record<string, unknown> = { model, state: input.state, questions, ...input.media };
+
+    const headers: Record<string, string> = {};
+    if (key) headers['authorization'] = `Bearer ${key}`;
+    if (input.media.assets) headers['typesafe-danger-zone-images'] = 'true';
+    if (options.longContext) headers['typesafe-danger-zone-long-context'] = 'true';
+    Object.assign(headers, extraHeaders);
+
+    const res = await sendJson(
+      { fetch: ctx.fetch, signal: ctx.signal, provider: name, model },
+      { url, method: 'POST', headers, body },
+    );
+    if (res.status < 200 || res.status >= 300) throw toError(res, name, model, requestIdHeaders);
+    return parseResponse(res, request, ids.toWire, { provider: name, model, requestIdHeaders });
+  }
+
+  return {
+    name,
+    protocol: 'systemone',
+    defaultModel: options.defaultModel ?? preset?.defaultModel,
+    limits: () => limits,
+    decide,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Limits
+// ---------------------------------------------------------------------------
+
+/**
+ * Defaults ← preset ← explicit options, then made consistent with the image
+ * mode: no `'image'` modality without an image field, URLs only where the wire
+ * takes them, and PNG/JPEG only for Jev-style assets (their `format` enum).
+ */
+function resolveLimits(
+  mode: SystemOneImageMode,
+  presetLimits: Partial<ProviderLimits> | undefined,
+  override: Partial<ProviderLimits> | undefined,
+): ProviderLimits {
+  const base: ProviderLimits = {
+    ...BASE_LIMITS,
+    ...(mode === 'none' && { modalities: ['text', 'json'] satisfies Modality[] }),
+    ...(mode === 'assets' && { imageMimeTypes: PNG_JPEG }),
+  };
+  const merged = mergeLimits(mergeLimits(base, presetLimits), override);
+  if (mode === 'none') merged.modalities = merged.modalities.filter((m) => m !== 'image');
+  if (mode !== 'images-data-url') merged.mediaUrls = false;
+  return merged;
+}
+
+// ---------------------------------------------------------------------------
+// Request
+// ---------------------------------------------------------------------------
+
+function toWireQuestion(q: PreparedQuestion): Record<string, unknown> {
+  switch (q.type) {
+    case 'boolean': {
+      const criteria = {
+        ...(q.trueDescription !== undefined && { true: q.trueDescription }),
+        ...(q.falseDescription !== undefined && { false: q.falseDescription }),
+      };
+      return { type: 'noul', instructions: q.instructions, ...(Object.keys(criteria).length > 0 && { criteria }) };
+    }
+    case 'choice':
+      return {
+        type: 'choice',
+        instructions: q.instructions,
+        criteria: Object.fromEntries(q.options.map((o) => [o.value, o.description ?? null])),
+      };
+    case 'score':
+      return {
+        type: 'score',
+        instructions: q.instructions,
+        criteria: q.levels.map((l) => labelWithDescription(l.label, l.description)),
+      };
+  }
+}
+
+interface WireMedia {
+  assets?: Record<string, { type: 'image'; format: 'png' | 'jpeg'; data_base64: string }>;
+  images?: string[];
+}
+
+/**
+ * Builds `state` plus the image field. A lone text part becomes a string and
+ * a lone JSON part its value; anything else an array of strings/values. In
+ * `assets` mode each image is an `<image-N>` placeholder element (made unique
+ * against the request's text); in `images-*` modes images leave `state`, and
+ * an image-only input gets {@link IMAGE_ONLY_STATE} since servers reject an
+ * empty state.
+ */
+function buildInput(
+  request: PreparedRequest,
+  mode: SystemOneImageMode,
+  ctx: { provider: string; model: string },
+): { state: unknown; media: WireMedia } {
+  const elements: unknown[] = [];
+  const media: WireMedia = {};
+  const placeholder = placeholderFactory(request);
+
+  for (const part of request.input) {
+    if (part.type === 'text') elements.push(part.text);
+    else if (part.type === 'json') elements.push(part.data === undefined ? null : part.data);
+    else if (part.type === 'image' && mode !== 'none') {
+      if (mode === 'assets') {
+        const ref = placeholder();
+        (media.assets ??= {})[ref] = { type: 'image', ...assetImage(part, ctx) };
+        elements.push(ref);
+      } else {
+        (media.images ??= []).push(mode === 'images-base64' ? base64Image(part, ctx) : dataUrlImage(part, ctx));
+      }
+    } else {
+      throw unsupported(ctx, `${part.type} input is not supported by this System One server.`);
+    }
+  }
+
+  let state: unknown;
+  if (elements.length === 0) state = IMAGE_ONLY_STATE;
+  else if (elements.length === 1) state = elements[0] === null ? 'null' : elements[0];
+  else state = elements;
+  return { state, media };
+}
+
+/** Yields `<image-1>`, `<image-2>`, …, switching the stem if the request text already contains it. */
+function placeholderFactory(request: PreparedRequest): () => string {
+  const haystack = JSON.stringify([
+    request.input.map((p: InputPart) => (p.type === 'text' ? p.text : p.type === 'json' ? p.data : null)),
+    request.questions,
+  ]);
+  let stem = 'image';
+  while (haystack.includes(`<${stem}-`)) stem += '_';
+  let n = 0;
+  return () => `<${stem}-${++n}>`;
+}
+
+function assetImage(part: MediaPart, ctx: { provider: string; model: string }): { format: 'png' | 'jpeg'; data_base64: string } {
+  const inline = inlineMedia(part);
+  if (!inline) throw unsupported(ctx, 'images must be sent inline (bytes, base64 or data URL), not by URL.');
+  const mime = inline.mimeType?.toLowerCase();
+  // The server sniffs the bytes; `format` is a required hint (png | jpg | jpeg).
+  const format =
+    mime === 'image/png' || (mime === undefined && inline.base64.startsWith('iVBOR'))
+      ? 'png'
+      : mime === 'image/jpeg' || mime === 'image/jpg' || (mime === undefined && inline.base64.startsWith('/9j/'))
+        ? 'jpeg'
+        : undefined;
+  if (!format) throw unsupported(ctx, `image type ${mime ?? '(unknown)'} is not supported; use PNG or JPEG.`);
+  return { format, data_base64: inline.base64 };
+}
+
+function base64Image(part: MediaPart, ctx: { provider: string; model: string }): string {
+  const inline = inlineMedia(part);
+  if (!inline) throw unsupported(ctx, 'images must be sent inline (bytes, base64 or data URL), not by URL.');
+  return inline.base64;
+}
+
+function dataUrlImage(part: MediaPart, ctx: { provider: string; model: string }): string {
+  const url = mediaUrl(part);
+  if (!url) throw unsupported(ctx, 'image part has neither data nor url.');
+  return url;
+}
+
+function unsupported(ctx: { provider: string; model: string }, message: string): DecisionError {
+  return new DecisionError({ code: 'unsupported', message: `${ctx.provider}: ${message}`, ...ctx });
+}
+
+// ---------------------------------------------------------------------------
+// Response
+// ---------------------------------------------------------------------------
+
+/**
+ * Normalizes non-2xx responses. Beyond the shared mapping: 501 means the
+ * server cannot serve this request at all (llama.cpp/vLLM "not a decision
+ * model" or no vision; Ollaya `UNSUPPORTED_MODEL`), so it is `unsupported`
+ * and not retried. Ollaya's 503 `QUEUE_FULL` stays `overloaded`.
+ */
+function toError(res: HttpResponse, provider: string, model: string, requestIdHeaders: readonly string[]): DecisionError {
+  const err = errorFromResponse(res, { provider, model, requestIdHeaders });
+  if (res.status !== 501) return err;
+  return new DecisionError({
+    code: 'unsupported',
+    message: err.message,
+    retryable: false,
+    status: res.status,
+    provider,
+    model,
+    ...(err.providerCode !== undefined && { providerCode: err.providerCode }),
+    ...(err.requestId !== undefined && { requestId: err.requestId }),
+    body: err.body,
+  });
+}
+
+interface ParseCtx {
+  provider: string;
+  model: string;
+  requestIdHeaders: readonly string[];
+}
+
+function parseResponse(
+  res: HttpResponse,
+  request: PreparedRequest,
+  toWire: ReadonlyMap<string, string>,
+  ctx: ParseCtx,
+): ProviderResponse {
+  const body = res.body;
+  // Header first (Jev, Ollaya, Perplexity); OpenRouter and vLLM put an id in the body.
+  const requestId =
+    firstHeader(res.headers, ctx.requestIdHeaders) ??
+    (isRecord(body) && typeof body['id'] === 'string' && body['id'] ? body['id'] : undefined);
+  const fail = (message: string) => invalidResponse(ctx.provider, ctx.model, message, body, requestId);
+
+  if (!isRecord(body) || !isRecord(body['answers'])) throw fail('response has no `answers` object.');
+  const wireAnswers = body['answers'];
+  const warnings: string[] = [];
+  const answers: Record<string, ProviderAnswer> = {};
+
+  for (const [id, question] of request.questions) {
+    const wireId = toWire.get(id) ?? id;
+    const raw = Object.hasOwn(wireAnswers, wireId) ? wireAnswers[wireId] : undefined;
+    if (!isRecord(raw)) throw fail(`missing answer for question "${id}".`);
+    answers[id] = parseAnswer(raw, question, id, fail, warnings);
+  }
+
+  const usage = parseUsage(body['usage']);
+  return {
+    answers,
+    raw: body,
+    ...(typeof body['model'] === 'string' && body['model'] && { model: body['model'] }),
+    ...(usage && { usage }),
+    ...(requestId !== undefined && { requestId }),
+    ...(warnings.length > 0 && { warnings }),
+  };
+}
+
+const EXPECTED_TYPE = { boolean: 'noul', choice: 'choice', score: 'score' } as const;
+
+function parseAnswer(
+  raw: Record<string, unknown>,
+  question: PreparedQuestion,
+  id: string,
+  fail: (message: string) => DecisionError,
+  warnings: string[],
+): ProviderAnswer {
+  const type = raw['type'];
+  // OpenRouter relays refusals from non-TypeSafe upstreams; native Jev never refuses.
+  if (type === 'refusal') {
+    const reason = [raw['reason'], raw['refusal'], raw['message']].find((r) => typeof r === 'string' && r);
+    return { type: 'refusal', ...(typeof reason === 'string' && { reason }) };
+  }
+  if (type !== EXPECTED_TYPE[question.type]) {
+    throw fail(`answer for "${id}" has type ${JSON.stringify(type)}, expected "${EXPECTED_TYPE[question.type]}".`);
+  }
+  const providerConfidence = finiteNumber(raw['confidence']);
+  const conf = providerConfidence === undefined ? {} : { providerConfidence };
+
+  switch (question.type) {
+    case 'boolean': {
+      // vLLM also sends `probabilities: {yes, no}`; use it only as a fallback.
+      const probs = raw['probabilities'];
+      const probability = finiteNumber(raw['noul']) ?? (isRecord(probs) ? finiteNumber(probs['yes']) : undefined);
+      if (probability === undefined) throw fail(`noul answer for "${id}" has no probability.`);
+      return { type: 'boolean', probability, ...conf };
+    }
+    case 'choice': {
+      const choice = typeof raw['choice'] === 'string' ? raw['choice'] : undefined;
+      const probs = raw['probabilities'];
+      if (isRecord(probs)) {
+        const probabilities = Object.fromEntries(
+          Object.entries(probs).flatMap(([k, v]) => {
+            const p = finiteNumber(v);
+            return p === undefined ? [] : [[k, p] as const];
+          }),
+        );
+        return { type: 'choice', probabilities, ...(choice !== undefined && { choice }), ...conf };
+      }
+      // OpenRouter marks probabilities optional; fall back to the reported argmax.
+      if (choice === undefined) throw fail(`choice answer for "${id}" has neither probabilities nor a choice.`);
+      warnings.push(`${id}: no probabilities reported; treating "${choice}" as certain.`);
+      return { type: 'choice', probabilities: { [choice]: 1 }, choice, ...conf };
+    }
+    case 'score': {
+      const levels = question.levels.length;
+      const score = finiteNumber(raw['score']);
+      const probs = raw['probabilities'];
+      const entries: Array<[unknown, unknown]> = Array.isArray(probs)
+        ? probs.map((p, i) => [String(i), p])
+        : isRecord(probs)
+          ? Object.entries(probs)
+          : [];
+      if (entries.length > 0) {
+        const probabilities = new Array<number>(levels).fill(0);
+        for (const [k, v] of entries) {
+          const index = Number(k);
+          const p = finiteNumber(v);
+          if (Number.isInteger(index) && index >= 0 && index < levels && p !== undefined) probabilities[index] = p;
+        }
+        return { type: 'score', probabilities, ...(score !== undefined && { score }), ...conf };
+      }
+      if (score === undefined) throw fail(`score answer for "${id}" has neither probabilities nor a score.`);
+      const level = Math.min(levels - 1, Math.max(0, Math.round(score)));
+      warnings.push(`${id}: no probabilities reported; treating level ${level} as certain.`);
+      const probabilities = new Array<number>(levels).fill(0);
+      probabilities[level] = 1;
+      return { type: 'score', probabilities, score, ...conf };
+    }
+  }
+}
+
+function parseUsage(raw: unknown): Usage | undefined {
+  if (!isRecord(raw)) return undefined;
+  const inputTokens = tokenCount(raw['input_tokens']);
+  const outputTokens = tokenCount(raw['output_tokens']);
+  if (inputTokens === undefined && outputTokens === undefined) return undefined;
+  return {
+    ...(inputTokens !== undefined && { inputTokens }),
+    ...(outputTokens !== undefined && { outputTokens }),
+    ...(inputTokens !== undefined && outputTokens !== undefined && { totalTokens: inputTokens + outputTokens }),
+  };
+}
