@@ -53,7 +53,11 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function generate(seed: number, hedging: boolean): Scenario {
+type Mode = 'sequential' | 'hedged' | 'parallel';
+
+function generate(seed: number, mode: Mode | boolean): Scenario {
+  if (mode === 'parallel') return allAtOnce(generate(seed, true));
+  const hedging = mode === true || mode === 'hedged';
   const rnd = mulberry32(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)]!;
   const step = (): Step => {
@@ -76,6 +80,21 @@ function generate(seed: number, hedging: boolean): Scenario {
     // Not multiples of 50, so the deadline never ties with a provider timer.
     ...(rnd() < 0.4 && { timeoutMs: pick([425, 975]) }),
     ...(rnd() < 0.2 && { abortAt: pick([75, 330, 610]) }),
+  };
+}
+
+/**
+ * Every target starts at once (`afterMs: 0`, a slot for each). Delays are
+ * offset by the target index so different targets rarely finish together.
+ */
+function allAtOnce(s: Scenario): Scenario {
+  const { abortAt: _abortAt, ...rest } = s;
+  return {
+    ...rest,
+    hedge: { afterMs: 0, maxParallel: Math.max(1, s.targets.length) },
+    targets: s.targets.map((chunks, i) =>
+      chunks.map((steps) => steps.map((st) => (st.kind === 'hang' ? st : { ...st, delay: st.delay + i + 1 }))),
+    ),
   };
 }
 
@@ -189,6 +208,60 @@ function sequential(s: Scenario): Expected {
     return { ok: true, index: i, escalated: escalated !== undefined, confidence: run.confidence, durationMs: t, calls, ambiguous };
   }
   return kept(t) ?? { ok: false, errorCode: 'all_targets_failed', durationMs: t, calls, ambiguous };
+}
+
+/**
+ * The rules for targets running in parallel, applied in the order their
+ * outcomes arrive: the first sure answer wins; an unsure one is kept while
+ * anything else may still answer; a failure that must not fall back ends the
+ * route at its target (later targets are cancelled, earlier ones may still
+ * answer); without a sure answer the kept one furthest along the route wins.
+ */
+function parallelReference(s: Scenario): Expected {
+  const deadline = s.timeoutMs ?? Infinity;
+  const runs = s.targets.map((chunks) => targetRun(s, chunks, 0, deadline));
+  const events = runs
+    .map((run, index) => ({ index, run, time: run.kind === 'deadline' ? Infinity : run.end }))
+    .sort((x, y) => x.time - y.time || x.index - y.index);
+  const finite = events.filter((e) => e.time < Infinity).map((e) => e.time);
+  // Simultaneous outcomes (or a first outcome at 0, racing the launches) have no defined order.
+  const ambiguous = runs.some((r) => r.ambiguous) || new Set(finite).size !== finite.length || finite.includes(0);
+
+  let terminalAt = Infinity;
+  const pending = new Set(runs.map((_, i) => i));
+  const kept = new Map<number, number>();
+  const furthestKept = () => [...kept.keys()].filter((i) => i < terminalAt).sort((x, y) => y - x)[0];
+  const keptResult = (durationMs: number): Expected | undefined => {
+    const index = furthestKept();
+    return index === undefined ? undefined : { ok: true, index, escalated: true, confidence: kept.get(index)!, durationMs, ambiguous };
+  };
+  let t = 0;
+  for (const { index, run, time } of events) {
+    if (time >= deadline) break;
+    if (!pending.has(index)) continue; // cancelled by a terminal failure
+    pending.delete(index);
+    t = time;
+    if (run.kind === 'fail') {
+      if (run.terminal && index < terminalAt) {
+        terminalAt = index;
+        for (const i of [...pending]) if (i > index) pending.delete(i);
+      }
+    } else if (run.kind === 'ok') {
+      const unsure = s.escalate && run.confidence < MIN_CONFIDENCE;
+      const keptLater = [...kept.keys()].some((k) => k > index && k < terminalAt);
+      if (!unsure) return { ok: true, index, escalated: furthestKept() !== undefined, confidence: run.confidence, durationMs: t, ambiguous };
+      if (terminalAt < Infinity || pending.size > 0 || keptLater) {
+        kept.set(index, run.confidence);
+      } else {
+        return { ok: true, index, escalated: furthestKept() !== undefined, confidence: run.confidence, durationMs: t, ambiguous };
+      }
+    }
+    if (pending.size === 0) break;
+  }
+  if (pending.size > 0) return keptResult(deadline) ?? { ok: false, errorCode: 'timeout', durationMs: deadline, ambiguous };
+  return (
+    keptResult(t) ?? { ok: false, errorCode: terminalAt < Infinity ? 'invalid_response' : 'all_targets_failed', durationMs: t, ambiguous }
+  );
 }
 
 interface Observed {
@@ -352,12 +425,32 @@ function lowestConfidence(result: DecisionResult): number {
   return Math.min(...Object.values(result.answers as Record<string, { confidence: number }>).map((a) => a.confidence));
 }
 
-async function check(seed: number, hedging: boolean): Promise<void> {
-  const scenario = generate(seed, hedging);
-  const expected = reference(scenario);
+function checkParallel(o: Observed, expected: Expected): void {
+  expect(o.result !== undefined || o.error !== undefined, 'the call settled').toBe(true);
+  expect(o.terminalHooks, 'exactly one onSuccess/onFailure').toBe(1);
+  expect(o.pendingTimers, 'no timer left scheduled').toBe(0);
+  for (const [i, calls] of o.calls.entries()) {
+    for (const call of calls) expect(call.finished || call.aborted, `t${i}: every provider call finished or was cancelled`).toBe(true);
+  }
+  if (expected.ambiguous) return;
+  if (expected.ok) {
+    expect(o.error?.code, 'succeeds').toBeUndefined();
+    expect(o.result!.targetIndex, 'answering target').toBe(expected.index);
+    expect(o.result!.escalated, 'escalated').toBe(expected.escalated);
+    expect(lowestConfidence(o.result!), 'answer').toBeCloseTo(expected.confidence!, 10);
+  } else {
+    expect(o.error?.code, 'error code').toBe(expected.errorCode);
+  }
+  expect(o.settledAt, 'duration').toBe(expected.durationMs);
+}
+
+async function check(seed: number, mode: Mode): Promise<void> {
+  const scenario = generate(seed, mode);
+  const expected = mode === 'parallel' ? parallelReference(scenario) : reference(scenario);
   const observed = await run(scenario);
   try {
-    checkInvariants(scenario, observed, expected);
+    if (mode === 'parallel') checkParallel(observed, expected);
+    else checkInvariants(scenario, observed, expected);
   } catch (error) {
     const summary = {
       scenario,
@@ -373,7 +466,7 @@ async function check(seed: number, hedging: boolean): Promise<void> {
         ),
       },
     };
-    throw new Error(`seed ${seed} (hedging: ${hedging}): ${(error as Error).message}\n${JSON.stringify(summary, null, 1)}`);
+    throw new Error(`seed ${seed} (${mode}): ${(error as Error).message}\n${JSON.stringify(summary, null, 1)}`);
   }
 }
 
@@ -382,28 +475,38 @@ const SEEDS = Array.from({ length: Number(process.env.ENGINE_MODEL_SEEDS ?? 1000
 
 describe('routing engine against a reference model', () => {
   it(`sequential calls match the reference exactly (${SEEDS.length} scenarios)`, async () => {
-    for (const seed of SEEDS) await check(seed, false);
+    for (const seed of SEEDS) await check(seed, 'sequential');
   });
 
   it(`hedged calls keep the sequential guarantees (${SEEDS.length} scenarios)`, async () => {
-    for (const seed of SEEDS) await check(seed, true);
+    for (const seed of SEEDS) await check(seed, 'hedged');
+  });
+
+  it(`all targets started at once match the parallel reference exactly (${SEEDS.length} scenarios)`, async () => {
+    for (const seed of SEEDS) await check(seed, 'parallel');
   });
 
   it('the generator covers the interesting cases', () => {
+    // Thresholds are tuned for 1000 seeds and scale with ENGINE_MODEL_SEEDS.
+    const perThousand = (n: number) => Math.floor((n * SEEDS.length) / 1000);
     const scenarios = SEEDS.map((seed) => generate(seed, true));
     const outcomes = SEEDS.map((seed) => reference(generate(seed, false)));
-    expect(outcomes.filter((e) => e.ok && e.escalated).length).toBeGreaterThan(20);
-    expect(outcomes.filter((e) => e.errorCode === 'timeout').length).toBeGreaterThan(10);
-    expect(outcomes.filter((e) => e.errorCode === 'all_targets_failed').length).toBeGreaterThan(10);
-    expect(outcomes.filter((e) => e.errorCode === 'invalid_response').length).toBeGreaterThan(10);
-    expect(outcomes.filter((e) => e.errorCode === 'aborted').length).toBeGreaterThan(10);
-    expect(outcomes.filter((e) => e.ok && e.index! > 0).length).toBeGreaterThan(30);
-    expect(scenarios.filter((s) => s.targets.some((t) => t.flat().some((st) => st.kind === 'hang'))).length).toBeGreaterThan(50);
+    expect(outcomes.filter((e) => e.ok && e.escalated).length).toBeGreaterThan(perThousand(20));
+    expect(outcomes.filter((e) => e.errorCode === 'timeout').length).toBeGreaterThan(perThousand(10));
+    expect(outcomes.filter((e) => e.errorCode === 'all_targets_failed').length).toBeGreaterThan(perThousand(10));
+    expect(outcomes.filter((e) => e.errorCode === 'invalid_response').length).toBeGreaterThan(perThousand(10));
+    expect(outcomes.filter((e) => e.errorCode === 'aborted').length).toBeGreaterThan(perThousand(10));
+    expect(outcomes.filter((e) => e.ok && e.index! > 0).length).toBeGreaterThan(perThousand(30));
+    expect(scenarios.filter((s) => s.targets.some((t) => t.flat().some((st) => st.kind === 'hang'))).length).toBeGreaterThan(perThousand(50));
+    const parallel = SEEDS.map((seed) => parallelReference(generate(seed, 'parallel')));
+    expect(parallel.filter((e) => e.ambiguous).length, 'parallel scenarios checked exactly').toBeLessThan(SEEDS.length / 4);
+    expect(parallel.filter((e) => !e.ambiguous && e.ok && e.escalated).length).toBeGreaterThan(perThousand(30));
+    expect(parallel.filter((e) => !e.ambiguous && e.errorCode === 'invalid_response').length).toBeGreaterThan(perThousand(10));
     const chunked = SEEDS.map((seed) => generate(seed, false)).filter((s) => s.chunks === 2);
-    expect(chunked.length).toBeGreaterThan(200);
+    expect(chunked.length).toBeGreaterThan(perThousand(200));
     const chunkedOutcomes = chunked.map(reference);
-    expect(chunkedOutcomes.filter((e) => e.ok).length).toBeGreaterThan(50);
-    expect(chunkedOutcomes.filter((e) => !e.ok).length).toBeGreaterThan(50);
+    expect(chunkedOutcomes.filter((e) => e.ok).length).toBeGreaterThan(perThousand(50));
+    expect(chunkedOutcomes.filter((e) => !e.ok).length).toBeGreaterThan(perThousand(50));
     expect(outcomes.filter((e) => e.ambiguous).length, 'few scenarios are only checked for invariants').toBeLessThan(SEEDS.length / 10);
   });
 });
