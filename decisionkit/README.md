@@ -1,0 +1,454 @@
+# decisionkit
+
+One TypeScript client for **decision-model APIs** — the "System One" models
+that answer typed questions (yes/no, multiple choice, rubric scores) about an
+input with calibrated probabilities instead of generating text.
+
+- **Providers:** Google **Gemini Decisions** (`gemini-decision-1`), **OpenAI
+  Decisions** (`gpt-6-luna`), TypeSafe **Jev** (System One API), plus
+  OpenRouter, Perplexity and **locally served models** (Ollama, Ollaya,
+  llama.cpp, LM Studio, vLLM, SGLang).
+- **Routing:** a primary provider/model backed by any number of fallbacks,
+  with per-target retries (exponential backoff, `Retry-After`/`RetryInfo`),
+  circuit breakers, time budgets, and optional confidence-based escalation.
+- **Runtime control:** swap the primary, reorder fallbacks, switch named
+  routes, disable a provider, rotate keys, or tune policies — while the app runs.
+- **One answer model:** every provider's response is normalized into the same
+  typed answers, with answer types inferred from your questions.
+- **Drop-in:** zero runtime dependencies, ESM, Node ≥ 20.19 / Bun / Deno /
+  edge runtimes (anything with `fetch` and `AbortController`).
+
+```ts
+import { createDecisionClient, q } from 'decisionkit';
+
+const decisions = createDecisionClient({
+  providers: {
+    gemini: { type: 'gemini' },                         // GEMINI_API_KEY
+    jev: { type: 'jev' },                               // TYPESAFE_API_KEY
+    local: { type: 'ollama', defaultModel: 'nimble' },  // http://localhost:11434
+  },
+  route: ['gemini', 'jev/jev-1.14.0', 'local'],          // primary first, then fallbacks
+});
+
+const { answers, target } = await decisions.decide({
+  input: 'My order arrived with a cracked screen. I need a replacement before Friday!',
+  questions: {
+    damaged: q.boolean('Does the customer report a damaged item?'),
+    team: q.choice('Which team should handle this?', ['billing', 'shipping', 'tech']),
+    urgency: q.score('How urgent is this?', ['can wait', 'this week', 'today']),
+    topics: q.multi('Which topics are mentioned?', ['refund', 'replacement', 'delivery']),
+  },
+});
+
+answers.damaged.probability; // 0.97      (number)
+answers.team.choice;         // 'shipping' (typed as 'billing' | 'shipping' | 'tech')
+answers.urgency.label;       // 'today'
+answers.topics.selected;     // ['replacement', 'delivery']
+target;                      // 'gemini/gemini-decision-1'
+```
+
+---
+
+## Contents
+
+1. [Installation](#installation)
+2. [Questions and answers](#questions-and-answers)
+3. [Inputs](#inputs)
+4. [Providers](#providers)
+5. [Routing, fallbacks and resilience](#routing-fallbacks-and-resilience)
+6. [Changing configuration at runtime](#changing-configuration-at-runtime)
+7. [Errors](#errors)
+8. [Observability](#observability)
+9. [Testing your code](#testing-your-code)
+10. [Custom providers](#custom-providers)
+11. [Provider differences worth knowing](#provider-differences-worth-knowing)
+12. [Development](#development)
+
+---
+
+## Installation
+
+The package has no runtime dependencies. Either install it from this folder:
+
+```sh
+npm install ./decisionkit     # or: pnpm add file:./decisionkit
+```
+
+…or copy `src/` into your project: the sources are plain TypeScript (strict,
+ESM, `.js` import suffixes for NodeNext resolution).
+
+`npm run build` emits `dist/` (ESM + `.d.ts`). Two entry points:
+`decisionkit` and `decisionkit/testing`.
+
+---
+
+## Questions and answers
+
+Questions are keyed by ids you choose; answers come back under the same ids.
+Build them with `q` (option literals are inferred, so answer types are exact):
+
+| Builder | Asks | Answer |
+|---|---|---|
+| `q.boolean(instructions, { trueDescription?, falseDescription? })` | Is the statement true? | `{ type: 'boolean', probability, value, confidence }` |
+| `q.choice(instructions, options)` | Which one of N mutually exclusive options? | `{ type: 'choice', choice, confidence, probabilities }` |
+| `q.score(instructions, levels)` | Where on an ordered rubric (lowest first)? | `{ type: 'score', score, level, label, confidence, probabilities }` |
+| `q.multi(instructions, options, { threshold? })` | Which of these options apply (any number)? | `{ type: 'multi', selected, probabilities }` |
+
+Options and levels are strings or objects with a description:
+
+```ts
+q.choice('Route the ticket', [
+  { value: 'refund', description: 'Customer wants money back' },
+  { value: 'replace', description: 'Customer wants a new unit' },
+  'other',
+]);
+q.score('Severity', ['cosmetic', { label: 'functional', description: 'feature broken' }, 'data loss']);
+```
+
+**Semantics (identical for every provider):**
+
+- `boolean.probability` is P(true). `value` is `probability >= 0.5`; apply your
+  own threshold when false positives and false negatives cost differently.
+- `confidence` is always *the probability of the most likely outcome*
+  (`max(p, 1 - p)` for booleans, the winning option's / level's probability
+  otherwise). Providers' own `confidence` statistics differ in meaning (Jev,
+  Ollama, vLLM and Gemini each compute something different), so the raw value
+  is kept separately as `providerConfidence`.
+- `choice.probabilities` contains every option (missing ones are 0).
+- `score.score` is the *expected* level index (0-based, may be fractional),
+  `level` the most probable level, `label` its label. To map onto your own
+  scale (e.g. 1–5), use `level + 1` or `score + 1`.
+- `multi` has no native wire type anywhere; the library asks one yes/no
+  question per option and assembles the result. `selected` is sorted by
+  probability.
+- Use `client.ask(input, question)` to get one answer directly.
+
+---
+
+## Inputs
+
+`input` is a string or an array of parts:
+
+```ts
+await decisions.decide({
+  input: [
+    { type: 'text', text: 'Customer photo of the delivered item:' },
+    { type: 'image', data: pngBytes, mimeType: 'image/png' },   // Uint8Array, base64 or data: URL
+    { type: 'json', data: { orderId: 'A-77', tier: 'gold' } },
+  ],
+  questions: { matches: q.boolean('Does the photo show the ordered product?') },
+});
+```
+
+| Part | Gemini | OpenAI | Jev / OpenRouter | Local System One servers |
+|---|---|---|---|---|
+| `text` | ✓ | ✓ | ✓ | ✓ |
+| `json` | as JSON text | `input_json` (objects) | native `state` | native `state` |
+| `image` | inline or URL | inline or URL | PNG/JPEG inline (`assets`) | Ollama, llama.cpp, LM Studio, vLLM, SGLang |
+| `audio`, `video`, `document` | ✓ | – | – | – |
+
+Targets that cannot take the input (a modality, an image by URL, too many
+options or levels) are **skipped automatically** and the next target in the
+route is used. Large question sets are **split into several requests** when a
+target has a per-request cap (Jev 32, Ollama 64, OpenAI 400, Gemini 1000) and
+the answers are reassembled.
+
+---
+
+## Providers
+
+Declare providers under any name you like; `type` picks the protocol or preset.
+Keys come from `apiKey` (a string or a function, sync or async, for rotation)
+or the conventional environment variable.
+
+| `type` | Service | Default endpoint | Default model | Key (env) |
+|---|---|---|---|---|
+| `gemini` | Gemini Decisions API | `https://generativelanguage.googleapis.com/v1beta/decisions` | `gemini-decision-1` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| `openai` | OpenAI Decisions API | `https://api.openai.com/v1/decisions` | `gpt-6-luna` | `OPENAI_API_KEY` |
+| `jev` | TypeSafe Jev (System One) | `https://api.typesafe.ai/v1/systemone` | `jev-latest` | `TYPESAFE_API_KEY` |
+| `openrouter` | OpenRouter System One API | `https://openrouter.ai/api/v1/systemone` | `typesafe/jev-1.14` | `OPENROUTER_API_KEY` |
+| `perplexity` | Perplexity decisions | `https://api.perplexity.ai/v1/decisions` | `pplx-decider-latest` | `PERPLEXITY_API_KEY` |
+| `ollama` | Ollama ≥ 0.35 | `http://localhost:11434/v1/systemone` | – | optional |
+| `ollaya` | Ollaya | `http://127.0.0.1:11435/v1/systemone` | – | optional |
+| `llamacpp` | llama.cpp `llama-server` | `http://127.0.0.1:8080/v1/systemone` | – | optional |
+| `lmstudio` | LM Studio | `http://localhost:1234/v1/systemone` | – | – |
+| `vllm` | vLLM | `http://localhost:8000/v1/systemone` | – | optional |
+| `sglang` | SGLang | `http://127.0.0.1:30000/v1/systemone` | – | – |
+| `systemone` | any other System One server | `baseUrl` required | – | `envKeys` |
+
+**Which API do local servers speak?** All of the local servers above implement
+TypeSafe's Jev request/response format at `POST /v1/systemone` — it is the
+de-facto standard for local decision models, so the `jev` adapter and the
+local presets share one implementation. vLLM and LM Studio *additionally*
+serve OpenAI's `/v1/decisions` shape; use `type: 'openai'` with
+`baseUrl: 'http://localhost:8000/v1', requireApiKey: false` if you prefer it.
+
+Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
+`headers`, `limits` (override detected limits, e.g. a local model that accepts
+255 options). Protocol-specific options:
+
+```ts
+{ type: 'openai', organization, project, safetyIdentifier, promptCacheKey,
+  path, requireApiKey }                       // requireApiKey:false for keyless local servers
+{ type: 'gemini', apiVersion /* 'v1beta' */,
+  vertex: { project, location, accessToken } } // Vertex AI: experimental, unconfirmed by Google
+{ type: 'jev' | 'ollama' | …, path, imageMode, requireApiKey, envKeys,
+  longContext /* Jev's 262k-token header */, requestIdHeaders }
+```
+
+Model ids go in the route (`'jev/jev-1.14.0'`, `'openrouter/typesafe/jev-1.13'`
+— everything after the first `/` is the model) or in `defaultModel`.
+
+---
+
+## Routing, fallbacks and resilience
+
+A **route** is an ordered list of targets — the first is the primary, the rest
+are fallbacks. Write it as an array or as a string (handy for env vars):
+
+```ts
+route: ['gemini', { provider: 'jev', model: 'jev-1.14.0', attemptTimeoutMs: 3000 }, 'local/nimble']
+route: process.env.DECISION_ROUTE ?? 'gemini, jev/jev-1.14.0, local/nimble'
+```
+
+For each target, in order:
+
+1. **Skip** it if it is disabled, its circuit is open, or it cannot serve the
+   request (modality, option/level limits).
+2. **Call** it (splitting the questions into chunks if needed), with a
+   per-attempt timeout.
+3. On a **retryable** failure (`rate_limited`, `overloaded`, `server`,
+   `timeout`, `network`, a garbled response) **retry** the same target with
+   exponential backoff + jitter, or exactly the server's `Retry-After` /
+   `google.rpc.RetryInfo` delay. If the server asks for a longer wait than
+   `retry.maxRetryAfterMs`, don't wait: move on.
+4. Otherwise **fall back** to the next target (by default on every error except
+   a caller abort; restrict with `fallbackOn`).
+
+```ts
+createDecisionClient({
+  providers: { … },
+  route: [...],
+  routes: { cheap: ['local', 'jev'], careful: ['gemini', 'openai'] }, // named routes
+  retry: { maxRetries: 2, initialDelayMs: 250, maxDelayMs: 8000, multiplier: 2,
+           jitter: 'full', maxRetryAfterMs: 20000 },                    // defaults shown
+  circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 30000 },
+  attemptTimeoutMs: 15000,   // per HTTP attempt
+  timeoutMs: 60000,          // whole call, across retries and fallbacks
+  fallbackOn: ['rate_limited', 'overloaded', 'server', 'timeout', 'network', 'authentication'],
+  maxConcurrentChunks: 4,
+  allowRefusals: false,
+});
+```
+
+Per call, override any of these: `decide(request, { route: 'cheap', signal,
+timeoutMs, attemptTimeoutMs, retry, escalate, allowRefusals })`.
+
+**Circuit breaker.** After `failureThreshold` consecutive infrastructure
+failures (5xx, timeouts, network, rate limits, bad credentials) a target is
+skipped for `cooldownMs`; then one probe request is let through. Invalid
+requests never trip it.
+
+**Escalation (second opinions).** Route cheap-first and escalate when unsure:
+
+```ts
+createDecisionClient({
+  providers: { local: { type: 'ollama', defaultModel: 'nimble' }, gemini: { type: 'gemini' } },
+  route: ['local', 'gemini'],
+  escalate: { minConfidence: 0.8 },        // or (result) => boolean
+});
+```
+
+If any (or the listed `questions`) answer's `confidence` is below the
+threshold, the next target is asked. If the next target fails, the earlier
+answer is still returned. Note that confidence is not comparable across
+models in an absolute sense; tune thresholds per model.
+
+**Refusals.** OpenAI (and some gateways) can refuse individual questions.
+By default a refusal counts as a failure (`content_blocked`) and the request
+falls back. With `allowRefusals: true` the answer is `{ type: 'refusal' }`
+and its id is listed in `result.refusals` (the answer types widen accordingly).
+
+---
+
+## Changing configuration at runtime
+
+All routing state is live; calls already in flight keep the route they started with.
+
+```ts
+decisions.setPrimary('jev/jev-1.14.0');          // move/insert at the front
+decisions.setFallbacks(['local', 'openai']);     // keep primary, replace the rest
+decisions.setRoute('openai, local');             // replace everything
+decisions.defineRoute('night', ['local']);
+decisions.useRoute('night');                     // switch to a named route
+
+decisions.disable('gemini');                     // skip a provider (or 'gemini/<model>')
+decisions.enable('gemini');
+
+decisions.addProvider('backup', { type: 'openrouter' });
+decisions.updateProvider('jev', { apiKey: rotatedKey });   // merge + rebuild, resets its circuits
+decisions.removeProvider('backup', { prune: true });       // and drop it from routes
+
+decisions.configure({ retry: { maxRetries: 0 }, attemptTimeoutMs: 5000, escalate: undefined });
+decisions.resetCircuits();                       // all, a provider, or one target
+
+decisions.status();
+// { routeName, route: ['jev/jev-1.14.0', …], routes, providers, disabled,
+//   targets: [{ label, provider, model, enabled, circuit: { state, consecutiveFailures, retryAt? } }] }
+```
+
+A typical pattern is a feature flag or admin endpoint that calls `setRoute` /
+`useRoute` from a config service, and a health probe that reads `status()`.
+
+---
+
+## Errors
+
+Every failure is a `DecisionError` with a stable `code`:
+
+| `code` | Meaning | Retried on the same target |
+|---|---|---|
+| `invalid_request` | Malformed request or provider limit | no |
+| `authentication` / `permission` | Missing/invalid key, no access | no |
+| `not_found` | Unknown model or endpoint | no |
+| `rate_limited` | 429; `retryAfterMs` when the server said | yes |
+| `quota_exceeded` | Out of credit (`insufficient_quota`, 402) | no |
+| `overloaded` / `server` | 503/529 / other 5xx | yes |
+| `timeout` / `network` | Attempt timed out / connection failed | yes |
+| `invalid_response` | Unparseable or inconsistent answer | yes |
+| `content_blocked` | Safety block or refusal | no |
+| `unsupported` | Target cannot serve this input | (skipped) |
+| `circuit_open` | Target temporarily disabled by its breaker | (skipped) |
+| `aborted` | Your `AbortSignal` fired | never falls back |
+| `configuration` | Bad client config | — |
+| `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
+
+Errors also carry `status`, `provider`, `model`, `requestId`, `providerCode`,
+`retryAfterMs`, the raw `body`, and — when thrown by `decide()` — the full
+`attempts` trail:
+
+```ts
+import { AllTargetsFailedError, DecisionError } from 'decisionkit';
+
+try {
+  await decisions.decide(request);
+} catch (error) {
+  if (error instanceof AllTargetsFailedError) {
+    for (const a of error.attempts) console.warn(a.target, a.attempt, a.error?.code, a.error?.message);
+  } else if (error instanceof DecisionError && error.code === 'aborted') {
+    // caller cancelled
+  }
+}
+```
+
+API keys are never placed in URLs or error messages.
+
+---
+
+## Observability
+
+```ts
+const off = decisions.on({
+  onAttempt: (e) => {},                // { requestId, target, attempt, targetIndex }
+  onAttemptFailed: (e) => {},          // + error, durationMs, retryInMs?
+  onTargetSkipped: (e) => {},          // disabled / circuit open / unsupported
+  onFallback: (e) => metrics.inc('decision_fallback', { from: e.from.label, to: e.to.label, code: e.error.code }),
+  onEscalate: (e) => {},
+  onSuccess: (e) => {},                // target, attempt, durationMs, totalDurationMs
+  onFailure: (e) => {},
+});
+```
+
+Hooks run synchronously and their exceptions are swallowed. Every result also
+carries `attempts`, `durationMs`, `usage` (summed across chunks), provider
+`requestIds`, `warnings` (lossy conversions) and the `raw` response bodies.
+
+---
+
+## Testing your code
+
+`decisionkit/testing` provides an in-memory provider:
+
+```ts
+import { createDecisionClient, q } from 'decisionkit';
+import { answer, createMockProvider } from 'decisionkit/testing';
+
+const primary = createMockProvider({ failures: ['overloaded', 'overloaded', 'overloaded'] });
+const backup = createMockProvider({ respond: () => ({ spam: answer.boolean(0.97) }) });
+const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'] });
+
+const { answers, provider } = await client.decide({ input: 'WIN A PRIZE', questions: { spam: q.boolean('Spam?') } });
+// provider === 'backup'; primary.calls has the three attempts
+```
+
+You can also inject `fetch` (any WHATWG-compatible implementation), a `clock`
+and a `random` source into the client for fully deterministic tests.
+
+---
+
+## Custom providers
+
+Anything implementing `DecisionProvider` can be routed to:
+
+```ts
+import type { DecisionProvider } from 'decisionkit';
+
+const inHouse: DecisionProvider = {
+  name: 'inhouse',
+  protocol: 'custom',
+  defaultModel: 'v3',
+  limits: () => ({ maxQuestions: 100, minChoiceOptions: 2, maxChoiceOptions: 50,
+                   minScoreLevels: 2, maxScoreLevels: 10, modalities: ['text'], mediaUrls: false }),
+  async decide(request, ctx) {
+    // request.questions: [id, { type: 'boolean' | 'choice' | 'score', … }][]; ctx: { model, signal, fetch, attempt }
+    return { answers: { /* id → { type: 'boolean', probability } | … */ }, raw: null };
+  },
+};
+
+createDecisionClient({ providers: { inhouse: inHouse, gemini: { type: 'gemini' } }, route: ['inhouse', 'gemini'] });
+```
+
+Throw `DecisionError`s from `decide` to control retry/fallback behaviour. The
+client handles chunking, argmax, confidence and validation.
+
+---
+
+## Provider differences worth knowing
+
+These were compiled from the providers' official SDKs and OpenAPI schemas
+(December 2026); the APIs are young, so check them against current docs.
+
+- **Question limits per request:** Gemini 1000, OpenAI 400, Jev 32 (documented,
+  unenforced by its SDKs), Ollama/vLLM 64, Ollaya 256. Chunking is automatic.
+- **Options / levels:** choice 2–255 everywhere (Ollama's common models and
+  vLLM: 26 — raise via `limits` if your model allows more); score levels 2–10,
+  except Gemini (2–255).
+- **Yes/no criteria:** Gemini `true_description`/`false_description`, Jev
+  `criteria: {true, false}`, OpenAI has none — a boolean with descriptions is
+  sent to OpenAI as a typed `true`/`false` choice so the rubric is preserved.
+- **Gemini** clamps yes/no probabilities to [0.01, 0.99]; it returns no model
+  id; a safety block (`prompt_feedback.block_reason`) yields `content_blocked`.
+  Decisions exist only under `v1beta` (the SDKs' `v1` default 404s).
+- **Jev** rounds probabilities to 2 decimals, never refuses, accepts images
+  only as PNG/JPEG behind a feature header (sent automatically).
+- **Local servers** compute `confidence` differently and may not round; Ollama
+  requires `instructions` (always sent), vLLM rejects unknown fields (none are sent).
+- **Question ids** are mapped to wire-safe ids where needed (Gemini allows only
+  `[A-Za-z0-9_-]`), and mapped back.
+
+---
+
+## Development
+
+```sh
+npm install
+npm test            # vitest: unit, adapter contract, routing and real-HTTP e2e tests
+npm run typecheck   # strict tsc incl. type-level tests
+npm run build       # dist/
+npm run check       # all of the above
+```
+
+Layout: `src/core` (errors, retry, circuit breaker, HTTP, events),
+`src/providers` (one file per wire protocol + presets), `src/client.ts`
+(router), `src/questions.ts` / `src/finalize.ts` (validation and answer
+normalization), `src/testing.ts`.

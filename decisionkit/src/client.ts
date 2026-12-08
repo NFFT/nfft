@@ -14,7 +14,7 @@ import { finalizeAnswers } from './finalize.js';
 import { createProvider, isDecisionProvider, type ProviderConfig } from './providers/index.js';
 import type { DecisionProvider, PreparedRequest, ProviderAnswer, ProviderResponse } from './providers/types.js';
 import { checkLimits, chunkQuestions, prepareRequest, type Prepared } from './questions.js';
-import { configError, formatTarget, parseRoute, type ResolvedTarget, type RouteSpec } from './routing.js';
+import { configError, formatTarget, parseRoute, type ResolvedTarget, type RouteSpec, type TargetSpec } from './routing.js';
 import type {
   Answer,
   AnswerFor,
@@ -256,8 +256,8 @@ export class DecisionClient {
   }
 
   /** Makes `target` the primary; it is moved to the front (or inserted) and the rest keep their order. */
-  setPrimary(target: RouteSpec extends infer _ ? string | ResolvedTarget | import('./routing.js').TargetConfig : never): this {
-    const [primary] = parseRoute([target as string]);
+  setPrimary(target: TargetSpec): this {
+    const [primary] = parseRoute([target]);
     const rest = this.activeTargets().filter((t) => !(t.provider === primary!.provider && t.model === primary!.model));
     return this.setRouteTargets([primary!, ...rest]);
   }

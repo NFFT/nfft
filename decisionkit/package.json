@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "One TypeScript client for decision-model APIs (Gemini Decisions, OpenAI Decisions, TypeSafe Jev / System One, local Ollama/llama.cpp/vLLM/...) with primary/fallback routing, retries, circuit breaking and runtime reconfiguration.",
   "type": "module",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "keywords": [
     "decision model",
     "system one",
@@ -35,8 +35,7 @@
   "files": [
     "dist",
     "src",
-    "README.md",
-    "LICENSE"
+    "README.md"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
@@ -53,5 +52,6 @@
     "tsdown": "^0.23.9",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
-  }
+  },
+  "private": "true"
 }
