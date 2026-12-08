@@ -350,7 +350,8 @@ decisions.resetCircuits();                       // all, a provider, or one targ
 
 decisions.status();
 // { routeName, route: ['jev/jev-1.14.0', …], routes, providers, disabled,
-//   targets: [{ label, provider, model, enabled, circuit: { state, consecutiveFailures, retryAt? } }] }
+//   targets: [{ label, provider, model, enabled, circuit: { state, consecutiveFailures, retryAt? } }],
+//   settings: { timeoutMs, retry, hedge, escalate, fallbackOn: 'default' | 'custom' | codes, … } }
 ```
 
 `setPrimary` / `setFallbacks` produce an inline route: when a named route was
