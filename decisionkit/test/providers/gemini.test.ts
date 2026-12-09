@@ -483,14 +483,15 @@ describe('gemini provider: review regressions', () => {
     expect(error.code).toBe('invalid_request');
   });
 
-  it('schema mismatches are non-retryable; unparseable bodies are retryable', async () => {
+  it('schema mismatches are non-retryable; unparseable bodies and missing answers are retryable', async () => {
     const run = (responder: Responder) =>
       failure(createGeminiProvider('g', { apiKey: 'k' }).decide(simple, ctx(fakeFetch(responder))));
     expect(await run({ json: { answers: { is_damaged: { type: 'box' } } } })).toMatchObject({
       code: 'invalid_response',
       retryable: false,
     });
-    expect(await run({ json: { answers: {} } })).toMatchObject({ code: 'invalid_response', retryable: false });
+    expect(await run({ json: { answers: {} } })).toMatchObject({ code: 'invalid_response', retryable: true });
+    expect(await run({ json: { answers: { is_damaged: 'yes' } } })).toMatchObject({ code: 'invalid_response', retryable: false });
     expect(await run({ text: '{"answers": {"is_dam' })).toMatchObject({ code: 'invalid_response', retryable: true });
   });
 

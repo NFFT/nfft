@@ -128,7 +128,8 @@ describe('openai wire: answer matching', () => {
   it('a name that conflicts with the question order switches to matching by name', async () => {
     const error = await rejection(decide({ json: { answers: [p('a', 0.1), p('zzz', 0.2)] } }, twoQuestions));
     expect(error.code).toBe('invalid_response');
-    expect(error.message).toBe('oa: no answer for question "b"');
+    expect(error).toMatchObject({ code: 'invalid_response', retryable: false });
+    expect(error.message).toBe('oa: no answer for question "b" (2 answers could not be paired with the questions)');
 
     const swapped = await decide({ json: { answers: [p('b', 0.2), p('a', 0.1)] } }, twoQuestions);
     expect(swapped.answers).toEqual({ a: { type: 'boolean', probability: 0.1 }, b: { type: 'boolean', probability: 0.2 } });

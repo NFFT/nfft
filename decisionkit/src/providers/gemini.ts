@@ -157,6 +157,9 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
 
       const requestId = firstHeader(res.headers, ['x-request-id', 'request-id']);
       const fail = (message: string) => invalidResponse(name, model, message, { body: res.body, requestId });
+      // Missing answers are retried like in the client's own completeness check:
+      // usually a truncated or interrupted generation, not a deterministic shape error.
+      const missing = (message: string) => invalidResponse(name, model, message, { body: res.body, requestId, retryable: true });
       const raw = res.body;
       if (!isRecord(raw)) {
         throw invalidResponse(name, model, 'response body is not a JSON object', {
@@ -186,7 +189,8 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
       for (const [id, question] of request.questions) {
         const wireId = ids.toWire.get(id) ?? id;
         const answer = Object.hasOwn(wireAnswers, wireId) ? wireAnswers[wireId] : undefined;
-        if (!isRecord(answer)) throw fail(`missing answer for question "${id}"`);
+        if (answer === undefined) throw missing(`missing answer for question "${id}"`);
+        if (!isRecord(answer)) throw fail(`answer for question "${id}" is not an object`);
         answers[id] = decodeAnswer(answer, question, id, fail);
       }
 

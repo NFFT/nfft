@@ -554,6 +554,9 @@ function parseResponse(
     firstHeader(res.headers, ctx.requestIdHeaders) ??
     (isRecord(body) && typeof body['id'] === 'string' && body['id'] ? body['id'] : undefined);
   const fail = (message: string) => invalidResponse(ctx.provider, ctx.model, message, { body, requestId });
+  // Missing answers are retried like in the client's own completeness check:
+  // usually a truncated or interrupted generation, not a deterministic shape error.
+  const missing = (message: string) => invalidResponse(ctx.provider, ctx.model, message, { body, requestId, retryable: true });
 
   if (!isRecord(body)) {
     throw invalidResponse(ctx.provider, ctx.model, 'response body is not a JSON object.', {
@@ -562,14 +565,15 @@ function parseResponse(
       retryable: isTransientBody(body),
     });
   }
-  if (!isRecord(body['answers'])) throw fail('response has no `answers` object.');
+  if (!isRecord(body['answers'])) throw missing('response has no `answers` object.');
   const wireAnswers = body['answers'];
   const answers: Record<string, ProviderAnswer> = {};
 
   for (const [id, question] of request.questions) {
     const wireId = toWire.get(id) ?? id;
     const raw = Object.hasOwn(wireAnswers, wireId) ? wireAnswers[wireId] : undefined;
-    if (!isRecord(raw)) throw fail(`missing answer for question "${id}".`);
+    if (raw === undefined) throw missing(`missing answer for question "${id}".`);
+    if (!isRecord(raw)) throw fail(`answer for question "${id}" is not an object.`);
     answers[id] = parseAnswer(raw, question, id, fail);
   }
 

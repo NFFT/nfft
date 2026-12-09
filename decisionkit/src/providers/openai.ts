@@ -159,6 +159,9 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
       }
 
       const fail = (message: string) => invalidResponse(name, model, message, { body: res.body, requestId });
+      // Missing answers are retried like in the client's own completeness check:
+      // usually a truncated or interrupted generation, not a deterministic shape error.
+      const missing = (message: string) => invalidResponse(name, model, message, { body: res.body, requestId, retryable: true });
       if (!isRecord(res.body)) {
         throw invalidResponse(name, model, 'response body is not a JSON object', {
           body: res.body,
@@ -167,14 +170,19 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
         });
       }
       const answers = res.body['answers'];
-      if (!Array.isArray(answers)) throw fail('response has no `answers` array');
+      if (!Array.isArray(answers)) throw missing('response has no `answers` array');
 
       const ids = request.questions.map(([id]) => id);
       const matched = matchAnswers(ids, answers);
       const out: Record<string, ProviderAnswer> = {};
       for (const [i, [id, question]] of request.questions.entries()) {
         const answer = matched[i];
-        if (answer === undefined) throw fail(`no answer for question "${id}"`);
+        if (answer === undefined) {
+          // Fewer answers than questions: some are missing. As many or more that still
+          // cannot be paired: unnamed or misnamed, which a retry would only repeat.
+          if (answers.length < ids.length) throw missing(`no answer for question "${id}"`);
+          throw fail(`no answer for question "${id}" (${answers.length} answers could not be paired with the questions)`);
+        }
         out[id] = decodeAnswer(answer, question, (msg) => fail(`question "${id}": ${msg}`));
       }
 

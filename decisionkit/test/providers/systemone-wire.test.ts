@@ -283,7 +283,7 @@ describe('system one wire: response decoding', () => {
     ['an unknown score level', score(), { u: { type: 'score', probabilities: { '3': 1 } } }, 'score answer for "u" has an unknown level "3".'],
     ['an empty score distribution', score(), { u: { type: 'score', score: 1, probabilities: {} } }, 'score answer for "u" has no probabilities.'],
     ['a non-finite score probability', score(), { u: { type: 'score', probabilities: { '0': 'x' } } }, 'score answer for "u" has a non-finite probability for level 0.'],
-    ['a choice answer that is not an object', choice, { tone: 'calm' }, 'missing answer for question "tone".'],
+    ['a choice answer that is not an object', choice, { tone: 'calm' }, 'answer for question "tone" is not an object.'],
   ])('rejects %s, naming the question', async (_name, request, answers, message) => {
     const error = await rejection(decode(answers, request, {}, { 'x-request-id': 'rid-bad' }));
     expect(error).toMatchObject({ code: 'invalid_response', retryable: false, requestId: 'rid-bad', message: `s1: ${message}` });

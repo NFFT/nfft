@@ -71,7 +71,7 @@ describe('openai contracts: answer matching', () => {
     const unnamed = (probability: number) => ({ type: 'predicate', name: null, probability });
     const error = await rejection(decide({ json: { answers: [unnamed(0.1), unnamed(0.2), unnamed(0.3)] } }, twoQuestions));
     expect(error).toMatchObject({ code: 'invalid_response', retryable: false });
-    expect(error.message).toBe('oa: no answer for question "a"');
+    expect(error.message).toBe('oa: no answer for question "a" (3 answers could not be paired with the questions)');
   });
 });
 

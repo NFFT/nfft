@@ -423,7 +423,6 @@ describe('System One response parsing', () => {
 
   it.each([
     ['an unknown answer type (box)', { spam: { type: 'box', box: { top: 0, bottom: 1, left: 0, right: 1 }, confidence: null } }],
-    ['a missing answer', {}],
     ['a mismatched type', { spam: { type: 'choice', choice: 'a', probabilities: { a: 1 } } }],
     ['a noul without a probability', { spam: { type: 'noul' } }],
   ])('rejects %s as invalid_response', async (_name, answers) => {
