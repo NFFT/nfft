@@ -138,3 +138,18 @@ describe('refusals', () => {
     expect(failure(() => run({ m: q.multi('?', ['x', 'y']) }, raw)).message).toBe('p refused to answer question "m"');
   });
 });
+
+describe('an answer of the wrong type for its question', () => {
+  // Built-in adapters decode by question type; a custom provider or a raw
+  // mock response can still send a mismatched answer.
+  it.each([
+    ['a choice answer to a boolean question', { a: q.boolean('?') }, { a: answer.choice({ yes: 1 }) }],
+    ['a choice answer to a score question', { a: q.score('?', ['lo', 'hi']) }, { a: answer.choice({ lo: 1 }) }],
+    ['a score answer to a choice question', { a: q.choice('?', ['x', 'y']) }, { a: answer.score([1, 0]) }],
+    ['a boolean answer to a choice question', { a: q.choice('?', ['x', 'y']) }, { a: answer.boolean(0.9) }],
+  ] as const)('rejects %s as a non-retryable invalid_response', (_name, questions, raw) => {
+    const error = failure(() => run(questions, raw as Record<string, ProviderAnswer>));
+    expect(error).toMatchObject({ code: 'invalid_response', retryable: false });
+    expect(error.message).toContain('question "a"');
+  });
+});
