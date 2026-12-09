@@ -211,6 +211,11 @@ export interface DecisionResult<Q extends QuestionSet = QuestionSet, A = Answers
   escalated: boolean;
   /** Another target was started in parallel because one was slow (see `hedge`). */
   hedged: boolean;
+  /**
+   * Token counts of the answering target, summed across chunks. A count is
+   * left out unless every chunk reported it (a chunk's total may be its input
+   * plus output); empty when the provider reports none.
+   */
   usage: Usage;
   /**
    * Every attempt made, including failed and skipped ones, in the order they

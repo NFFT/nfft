@@ -158,6 +158,10 @@ function normalizeInput(input: DecisionInput): InputPart[] {
     return [{ type: 'text', text: input }];
   }
   if (!Array.isArray(input) || input.length === 0) throw invalid('input must be a non-empty string or array of parts');
+  // Like an empty string: only blank text parts leave nothing to decide about.
+  if (input.every((part) => part?.type === 'text' && typeof part.text === 'string' && part.text.trim() === '')) {
+    throw invalid('input must not be empty (every part is blank text)');
+  }
   return input.map((part, i) => {
     switch (part?.type) {
       case 'text':

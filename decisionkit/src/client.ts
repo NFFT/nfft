@@ -1155,7 +1155,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         }
       });
       roundTripsDone = true;
-      const merged = mergeResponses(responses);
+      const merged = mergeResponses(responses, chunks);
       const warnings = [...merged.warnings];
       const { answers, refusals } = finalizeAnswers(run.prepared.plan, merged.answers, {
         provider: target.provider,
@@ -1164,10 +1164,11 @@ export class DecisionClient<Refusals extends boolean = false> {
         warnings,
       });
       breaker.recordSuccess(permit);
-      const lastAttempt = [...attempts].reverse().find((a) => a.target === label);
+      // The most attempts any chunk needed (chunks retry independently).
+      const attempt = Math.max(1, ...attempts.slice(firstRecord).filter((a) => a.target === label).map((a) => a.attempt));
       return {
         ok: true,
-        attempt: lastAttempt?.attempt ?? 1,
+        attempt,
         durationMs: this.clock.now() - started,
         result: {
           answers,
@@ -1473,7 +1474,16 @@ function checkComplete(response: ProviderResponse, chunk: PreparedRequest, targe
   }
 }
 
-function mergeResponses(responses: ProviderResponse[]): {
+/**
+ * Merges chunk responses. Each chunk contributes only the answers it asked
+ * for (a custom provider answering more must not override another chunk). A
+ * usage count is summed only when every chunk reported it (a chunk's total may
+ * be its input plus output): a partial sum would understate it.
+ */
+function mergeResponses(
+  responses: ProviderResponse[],
+  chunks: readonly PreparedRequest[],
+): {
   answers: Record<string, ProviderAnswer>;
   model: string | undefined;
   usage: Usage;
@@ -1482,23 +1492,31 @@ function mergeResponses(responses: ProviderResponse[]): {
   raw: unknown[];
 } {
   const answers: Record<string, ProviderAnswer> = {};
-  const usage: Usage = {};
+  const sums: Record<keyof Usage, number | undefined> = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   const add = (key: keyof Usage, value: number | undefined) => {
-    if (value !== undefined) usage[key] = (usage[key] ?? 0) + value;
+    const sum = sums[key];
+    sums[key] = sum === undefined || value === undefined ? undefined : sum + value;
   };
-  let model: string | undefined;
+  const models: string[] = [];
   const requestIds: string[] = [];
   const warnings: string[] = [];
-  for (const r of responses) {
-    for (const [id, a] of Object.entries(r.answers)) answers[id] = a;
-    model ??= r.model;
-    add('inputTokens', r.usage?.inputTokens);
-    add('outputTokens', r.usage?.outputTokens);
-    add('totalTokens', r.usage?.totalTokens);
+  responses.forEach((r, i) => {
+    for (const [id] of chunks[i]!.questions) if (Object.hasOwn(r.answers, id)) answers[id] = r.answers[id]!;
+    if (r.model !== undefined && !models.includes(r.model)) models.push(r.model);
+    const u = r.usage;
+    add('inputTokens', u?.inputTokens);
+    add('outputTokens', u?.outputTokens);
+    add('totalTokens', u?.totalTokens ?? (u?.inputTokens !== undefined && u.outputTokens !== undefined ? u.inputTokens + u.outputTokens : undefined));
     if (r.requestId) requestIds.push(r.requestId);
     if (r.warnings) warnings.push(...r.warnings);
+  });
+  if (models.length > 1) warnings.push(`chunks were answered by different models: ${models.join(', ')}`);
+  const usage: Usage = {};
+  for (const key of ['inputTokens', 'outputTokens', 'totalTokens'] as const) {
+    const sum = sums[key];
+    if (sum !== undefined && responses.length > 0) usage[key] = sum;
   }
-  return { answers, model, usage, requestIds, warnings, raw: responses.map((r) => r.raw) };
+  return { answers, model: models[0], usage, requestIds, warnings, raw: responses.map((r) => r.raw) };
 }
 
 /** Runs `fn` over items with bounded concurrency; rejects on the first failure. */

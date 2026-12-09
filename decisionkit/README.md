@@ -548,8 +548,10 @@ const off = decisions.on({
 
 Hooks run synchronously; an async hook is not awaited. Their exceptions and
 rejections are swallowed (see `onHookError` below). Every result also
-carries `attempts`, `durationMs`, `usage` (summed across chunks), provider
-`requestIds`, `warnings` (lossy conversions) and the `raw` response bodies,
+carries `attempts`, `durationMs`, `usage` (summed across chunks; a count
+is left out unless every chunk reported it), provider `requestIds`,
+`warnings` (lossy conversions, chunks answered by different models) and the
+`raw` response bodies,
 plus `targetIndex` (0 = primary answered), `escalated`, `hedged` and the
 call's `requestId`.
 

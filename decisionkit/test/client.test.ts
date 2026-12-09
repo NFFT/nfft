@@ -327,7 +327,7 @@ describe('routing: capability checks and chunking', () => {
       selected: ['api', 'ui', 'docs'],
       probabilities: { api: 0.6, ui: 0.6, docs: 0.6 },
     });
-    expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 0 });
+    expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 0, totalTokens: 30 });
     expect(result.requestIds).toEqual(['r1', 'r3', 'r2']);
   });
 
