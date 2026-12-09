@@ -246,10 +246,11 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
           ? new DecisionError({ code: failure, message: `mock failure: ${failure}`, provider: name, model: ctx.model })
           : failure;
       }
-      const produced = options.respond ? await options.respond(request, ctx) : {};
+      // Nothing returned (a bare vi.fn(), say) means "the defaults".
+      const produced = (options.respond ? await options.respond(request, ctx) : undefined) ?? {};
       // A full ProviderResponse is returned verbatim (lets tests simulate missing answers).
       if (isResponse(produced)) return produced;
-      checkProduced(name, request, produced);
+      checkProduced(name, request, produced, ctx.chunk !== undefined);
       const answers = { ...defaultAnswers(request), ...produced };
       return { answers, raw: answers, model: ctx.model };
     },
@@ -276,17 +277,20 @@ function checkFailures(where: string, failures: readonly unknown[]): MockFailure
 /**
  * Catches the `respond` mistakes that would otherwise pass silently: a `multi`
  * question answered under its own id (it is asked per option), and a near-miss
- * of a question id this request asks and the answers leave out. Other unknown
- * ids are allowed: one `respond` may serve calls asking different questions.
+ * of a question id this request asks and the answers leave out (not checked
+ * when the request is one chunk of several: the id may belong to another
+ * chunk). Other unknown ids are allowed: one `respond` may serve calls asking
+ * different questions.
  * The error is also raised uncaught, so a fallback target cannot hide it.
  */
-function checkProduced(name: string, request: PreparedRequest, produced: Record<string, ProviderAnswer>): void {
+function checkProduced(name: string, request: PreparedRequest, produced: Record<string, ProviderAnswer>, chunked: boolean): void {
+  if (typeof produced !== 'object' || produced === null) return;
   const asked = request.questions.map(([id]) => id);
   for (const id of Object.keys(produced)) {
     if (asked.includes(id)) continue;
     const parts = asked.filter((a) => a.startsWith(`${id}[`));
     const unanswered = asked.filter((a) => !Object.hasOwn(produced, a));
-    const near = suggest(id, unanswered);
+    const near = chunked ? undefined : suggest(id, unanswered);
     const problem = parts.length
       ? `"${id}" is a multi question, which is asked per option: answer ${parts.map((p) => `"${p}"`).join(', ')} with answer.boolean(p), or use respondWith(), which takes { option: p }`
       : near
@@ -399,7 +403,15 @@ export class ManualClock implements Clock {
         let wake: number | undefined;
         for (const t of this.timers) if (t.sleep && (wake === undefined || t.at < wake)) wake = t.at;
         if (wake === undefined) break;
-        this.fire(this.nextDue(wake)!);
+        try {
+          this.fire(this.nextDue(wake)!);
+        } catch (error) {
+          // A throwing timer (a failed expect() in a callback) must not stall the
+          // sleeps still pending: report it as uncaught, as a real timer would.
+          queueMicrotask(() => {
+            throw error;
+          });
+        }
       }
     } finally {
       this.driving = false;

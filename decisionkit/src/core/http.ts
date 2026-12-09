@@ -44,13 +44,15 @@ export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<Http
     response = await ctx.fetch(req.url, init);
   } catch (error) {
     if (isAbortError(error) || ctx.signal.aborted) throw error;
+    const described = describeFetchError(error);
     throw new DecisionError({
       code: 'network',
       // The runtime's own message may quote the URL (with credentials) again.
-      message: redactUrl(`Request to ${req.url} failed: ${describeFetchError(error)}`),
+      message: redactUrl(`Request to ${req.url} failed: ${described}`),
       provider: ctx.provider,
       model: ctx.model,
-      cause: error,
+      // A logged cause is printed too: kept unless its own text holds something to redact.
+      cause: redactUrl(described) === described ? error : redactedCause(error),
     });
   }
   let text: string;
@@ -120,7 +122,9 @@ export function retryAfterFromHeaders(headers: Headers, nowMs: number = Date.now
   if (raw === null || raw.trim() === '') return undefined;
   // delay-seconds (fractions tolerated), or an HTTP-date.
   if (DECIMAL.test(raw)) return Number(raw) * 1000;
-  if (/^\s*[-+]?[\d.]/.test(raw)) return undefined; // '-5', '0x10', '1e3': not a delay, not a date
+  // Numeric shapes that are not plain delay-seconds ('-5', '+5', '1e3', '0x10',
+  // 'Infinity'); anything else may be a date (HTTP-date, or ISO from some gateways).
+  if (/^\s*[-+]?(?:\d*\.?\d+(?:e[-+]?\d+)?|\d+\.|0x[\da-f]+|infinity)\s*$/i.test(raw)) return undefined;
   const date = Date.parse(raw);
   if (Number.isNaN(date)) return undefined;
   return Math.max(0, date - nowMs);
@@ -192,8 +196,24 @@ export function summarize(body: unknown): string {
  */
 export function redactUrl(text: string): string {
   return text
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*@/gi, '$1***@')
-    .replace(/([?&;](?:(?:[\w.-]*[_.-])?(?:key|token)|apikey|accesstoken|sig|signature|secret|password|auth)=)[^&#\s]*/gi, '$1***');
+    // User info runs to the authority's last "@" (a password may contain one).
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, '$1***@')
+    .replace(/([?&;#](?:(?:[\w.-]*[_.-])?(?:key|token|secret|signature|password)|apikey|accesstoken|sig|signature|secret|password|auth)=)[^&#\s]*/gi, '$1***');
+}
+
+/** A stand-in for a fetch error whose message quoted credentials: same name and code, redacted message. */
+function redactedCause(error: unknown): Error {
+  const source = error instanceof Error ? error : undefined;
+  const copy = new Error(redactUrl(source ? `${source.message}${describeCauseChain(source)}` : String(error)));
+  copy.name = source?.name ?? 'Error';
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code !== undefined) (copy as Error & { code?: unknown }).code = code;
+  return copy;
+}
+
+function describeCauseChain(error: Error): string {
+  const described = describeFetchError(error);
+  return described.startsWith(error.message) ? described.slice(error.message.length) : '';
 }
 
 /**

@@ -44,7 +44,10 @@ export function createProvider(name: string, config: ProviderConfig): DecisionPr
     throw new DecisionError({ code: 'configuration', message: `Provider "${name}": config must be an object` });
   }
   const { type, ...options } = config;
-  if (type === undefined && ('decide' in config || 'limits' in config)) {
+  // `limits` is also an option of the built-in types: only a function there
+  // (or a decide member) marks an attempted custom provider.
+  const maybeCustom = config as { decide?: unknown; limits?: unknown };
+  if (type === undefined && ('decide' in config || typeof maybeCustom.limits === 'function')) {
     // An object with a decide or limits member but no type is meant as a custom
     // provider instance; say what it lacks instead of "unknown type undefined".
     const custom = config as { decide?: unknown; limits?: unknown };

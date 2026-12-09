@@ -473,6 +473,13 @@ export function checkProviderOptions(where: string, options: object, protocolKey
       message: `${where}: baseUrl must be an http(s) URL such as "http://localhost:11434", got ${JSON.stringify(baseUrl)}`,
     });
   }
+  if (typeof baseUrl === 'string' && /^[a-z]+:\/\/[^/?#]*@/i.test(baseUrl)) {
+    // fetch refuses such URLs ("includes credentials"), so it could never work.
+    throw new DecisionError({
+      code: 'configuration',
+      message: `${where}: baseUrl must not contain a user name or password (fetch refuses such URLs); send them as a header, e.g. headers: { authorization: 'Basic …' }`,
+    });
+  }
   checkOptionKeys(`${where}: limits`, (options as { limits?: unknown }).limits, LIMIT_KEYS);
   checkOptionValues(where, options as Record<string, unknown>);
 }

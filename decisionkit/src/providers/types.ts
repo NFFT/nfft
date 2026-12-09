@@ -82,6 +82,11 @@ export interface ProviderCallContext {
   fetch: FetchLike;
   /** 1-based attempt number against this target. */
   attempt: number;
+  /**
+   * Set when the client split the request into several (its questions are
+   * then a subset of the caller's): this request's 0-based index and the count.
+   */
+  chunk?: { index: number; count: number };
   /** The client clock's time (see the client's `clock` option). */
   now(): number;
   /**

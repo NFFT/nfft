@@ -3,6 +3,7 @@
 // messages; a key that is not a valid header value was a retryable `network`
 // error that quoted the key; a 200 carrying an error object lost the
 // provider's message and was retried.
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { createDecisionClient, q, type AllTargetsFailedError, type DecisionError } from '../../src/index.js';
 import { createGeminiProvider } from '../../src/providers/gemini.js';
@@ -53,8 +54,8 @@ describe('credentials in a baseUrl never reach error messages', () => {
   const dns = () =>
     Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND gw.example'), { code: 'ENOTFOUND' }) });
 
-  it.each(adapters)('%s', async (_name, make) => {
-    for (const baseUrl of ['https://svc:hunter2@gw.example/v1', 'https://gw.example/v1?access_token=hunter2', 'https://gw.example/v1?api-key=hunter2']) {
+  it.each(adapters)('%s: credential query parameters are redacted', async (_name, make) => {
+    for (const baseUrl of ['https://gw.example/v1?access_token=hunter2', 'https://gw.example/v1?api-key=hunter2', 'https://gw.example/v1?client_secret=hunter2']) {
       const error = await caught(make({ baseUrl }).decide(request, ctx(fakeFetch(dns()))));
       expect(error.code).toBe('network');
       expect(error.message).toContain('ENOTFOUND');
@@ -62,14 +63,34 @@ describe('credentials in a baseUrl never reach error messages', () => {
     }
   });
 
-  it("the runtime's own message quoting the URL is redacted too", async () => {
-    // Node: "Request cannot be constructed from a URL that includes credentials: https://svc:hunter2@…"
+  it.each(adapters)('%s: user info in a baseUrl is a configuration error (fetch refuses it), without echoing it', (_name, make) => {
+    for (const baseUrl of ['https://svc:hunter2@gw.example/v1', 'https://svc:p@ss@gw.example/v1']) {
+      let error: unknown;
+      try {
+        make({ baseUrl });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toMatchObject({ code: 'configuration', message: expect.stringMatching(/baseUrl must not contain a user name or password/) });
+      expect(String((error as Error).message)).not.toMatch(/hunter2|p@ss/);
+    }
+  });
+
+  it("the runtime's own message quoting the URL is redacted, in the message and in the logged cause", async () => {
     const fetch: FetchLike = async (url) => {
-      throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${url}`);
+      throw Object.assign(new TypeError(`bad request target: ${url}`), { code: 'ERR_X' });
     };
-    const error = await caught(createOpenAIProvider('p', { apiKey: 'k', baseUrl: 'https://svc:hunter2@gw.example/v1' }).decide(request, ctx(fetch)));
-    expect(error.message).toMatch(/includes credentials: https:\/\/\*\*\*@gw\.example/);
+    const error = await caught(createOpenAIProvider('p', { apiKey: 'k', baseUrl: 'https://gw.example/v1?access_token=hunter2' }).decide(request, ctx(fetch)));
+    expect(error.message).toMatch(/bad request target: https:\/\/gw\.example\/v1\/decisions\?access_token=\*\*\*/);
     expect(error.message).not.toContain('hunter2');
+    expect(inspect(error)).not.toContain('hunter2');
+    expect(error.cause).toMatchObject({ name: 'TypeError', code: 'ERR_X' });
+  });
+
+  it('a cause with nothing to redact is kept as it is', async () => {
+    const original = dns();
+    const error = await caught(createOpenAIProvider('p', { apiKey: 'k', baseUrl: 'https://gw.example/v1?access_token=hunter2' }).decide(request, ctx(fakeFetch(original))));
+    expect(error.cause).toBe(original);
   });
 });
 

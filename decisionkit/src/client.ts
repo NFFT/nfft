@@ -1153,7 +1153,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     try {
       const responses = await mapLimit(chunks, run.maxConcurrentChunks, async (chunk, chunkIndex) => {
         try {
-          return await this.runChunk(run, provider, model, targetInfo, chunk, chunks.length > 1 ? chunkIndex : undefined, linked.signal);
+          return await this.runChunk(run, provider, model, targetInfo, chunk, chunks.length > 1 ? { index: chunkIndex, count: chunks.length } : undefined, linked.signal);
         } catch (error) {
           targetAbort.abort(error);
           throw error;
@@ -1230,7 +1230,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     model: string,
     target: TargetInfo,
     chunk: PreparedRequest,
-    chunkIndex: number | undefined,
+    chunkOf: { index: number; count: number } | undefined,
     signal: AbortSignal,
   ): Promise<ProviderResponse> {
     for (let attempt = 1; ; attempt++) {
@@ -1252,7 +1252,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         model,
         attempt,
         durationMs: 0,
-        ...(chunkIndex !== undefined && { chunk: chunkIndex }),
+        ...(chunkOf !== undefined && { chunk: chunkOf.index }),
       };
       run.inflight.set(record, started);
       // Records the attempt unless the router already did so while cancelling it.
@@ -1269,6 +1269,7 @@ export class DecisionClient<Refusals extends boolean = false> {
             signal: attemptSignal.signal,
             fetch: this.fetchImpl,
             attempt,
+            ...(chunkOf !== undefined && { chunk: chunkOf }),
             now: () => this.clock.now(),
             sleep: (ms, signal) => this.clock.sleep(ms, signal),
           }),

@@ -199,6 +199,10 @@ describe('retryAfterFromHeaders', () => {
     expect(parse({ 'retry-after': 'Tue, 08 Dec 2026 09:59:00 GMT' }, now)).toBe(0);
   });
 
+  it('an ISO-8601 date (sent by some gateways) is read like an HTTP-date', () => {
+    expect(parse({ 'retry-after': '2026-12-09T10:00:05Z' }, Date.parse('2026-12-09T10:00:00Z'))).toBe(5000);
+  });
+
   it('takes plain decimals only: hex, exponents and Infinity are neither a delay nor a date', () => {
     for (const value of ['0x10', '1e3', 'Infinity', '+5', '5s', '1.']) {
       expect(parse({ 'retry-after': value }), value).toBeUndefined();
@@ -304,6 +308,12 @@ describe('URL and header helpers', () => {
     );
     // An @ after the path is not user info.
     expect(redactUrl('https://h/users/@me?q=a@b')).toBe('https://h/users/@me?q=a@b');
+    // User info runs to the last @ of the authority; fragments and *_secret / *-signature count too.
+    expect(redactUrl('http://user:p@ssw0rd@host/x')).toBe('http://***@host/x');
+    expect(redactUrl('https://h/cb#access_token=t&state=s')).toBe('https://h/cb#access_token=***&state=s');
+    expect(redactUrl('https://h/x?client_secret=s&X-Amz-Signature=abc&secretary=ok')).toBe(
+      'https://h/x?client_secret=***&X-Amz-Signature=***&secretary=ok',
+    );
   });
 
   it('joins base and path with exactly one slash', () => {

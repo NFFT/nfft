@@ -507,7 +507,9 @@ describe('incomplete custom providers', () => {
     expect(build({ decide: async () => ({}), limits: { maxQuestions: 5 } })).toThrow(/limits\(\) \(got an object\) is not a function/);
   });
 
-  it('a declarative config without a type still gets the list of types', () => {
+  it('a declarative config without a type still gets the list of types, also with its limits option', () => {
     expect(build({ apiKey: 'k' })).toThrow(/unknown type undefined/);
+    expect(build({ apiKey: 'k', limits: { maxQuestions: 5 } })).toThrow(/unknown type undefined/);
+    expect(build({ apiKey: 'k', limits: { maxQuestions: 5 } })).not.toThrow(/custom provider/);
   });
 });

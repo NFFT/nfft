@@ -524,9 +524,10 @@ try {
 ```
 
 API keys are never placed in URLs or error messages. Credentials you put in
-a `baseUrl` yourself (`https://user:pass@…`, `?key=`, `?access_token=`) are
-redacted from error messages, and a key that fetch would reject is reported
-without its value.
+a `baseUrl` query yourself (`?key=`, `?access_token=`, `?client_secret=`) are
+redacted from error messages and their causes; a user name or password in a
+`baseUrl` is refused up front (fetch cannot send one; use a header). A key
+that fetch would reject is reported without its value.
 
 ---
 
@@ -672,7 +673,7 @@ const inHouse: DecisionProvider = {
     // request.questions: [id, { type: 'boolean' | 'choice' | 'score', … }][]
     //   (a `multi` question arrives as one boolean question per option, with ids
     //   such as 'tags[0]'; answer each entry under the id it came with);
-    // ctx: { model, signal, fetch, attempt, now(), sleep? } — use ctx.now / ctx.sleep
+    // ctx: { model, signal, fetch, attempt, chunk?: { index, count }, now(), sleep? } — use ctx.now / ctx.sleep
     // rather than Date.now / setTimeout so tests with a ManualClock stay virtual
     return { answers: { /* id → { type: 'boolean', probability } | … */ }, raw: null };
   },

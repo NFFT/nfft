@@ -201,3 +201,57 @@ describe('raw respond() mistakes that would pass silently', () => {
     expect(m.calls.map((c) => c.request.questions.map(([id]) => id))).toEqual([['a'], ['b']]);
   });
 });
+
+// Found in a review of the fixes above.
+describe('follow-ups', () => {
+  it('a timer callback that throws does not stall pending sleeps; the error is raised uncaught', async () => {
+    const clock = new ManualClock();
+    const uncaught: unknown[] = [];
+    const listeners = process.listeners('uncaughtException');
+    process.removeAllListeners('uncaughtException');
+    const onUncaught = (e: unknown) => void uncaught.push(e);
+    process.on('uncaughtException', onUncaught);
+    try {
+      clock.setTimer(() => {
+        throw new Error('assertion inside a timer');
+      }, 10);
+      const start = clock.now();
+      await clock.sleep(100);
+      await flushMicrotasks();
+      expect(clock.now() - start).toBe(100);
+      expect(String(uncaught[0])).toContain('assertion inside a timer');
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      for (const l of listeners) process.on('uncaughtException', l);
+    }
+  });
+
+  it('a respond() that returns nothing (a bare spy) means the defaults', async () => {
+    const respond = vi.fn();
+    const client = createDecisionClient({ providers: { m: createMockProvider({ respond }) }, retry: { maxRetries: 0 } });
+    const r = await client.decide({ input: 'x', questions: { a: q.boolean('A?') } });
+    expect(r.answers.a.probability).toBe(0.8);
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it('a raw respond() answering only some questions works when the request is split into chunks', async () => {
+    const questions = { intent_a: q.boolean('A?'), intent_b: q.boolean('B?') };
+    const m = createMockProvider({ limits: { maxQuestions: 1 }, respond: () => ({ intent_b: answer.boolean(0.1) }) });
+    const r = await createDecisionClient({ providers: { m } }).decide({ input: 'x', questions });
+    expect([r.answers.intent_a.probability, r.answers.intent_b.probability]).toEqual([0.8, 0.1]);
+  });
+
+  it('providers learn when a request is one chunk of several', async () => {
+    const m = createMockProvider({ limits: { maxQuestions: 1 } });
+    const chunks: unknown[] = [];
+    const spy = createMockProvider({ respond: (_req, ctx) => (chunks.push(ctx.chunk), {}) });
+    await createDecisionClient({ providers: { m } }).decide({ input: 'x', questions: { a: q.boolean('A?'), b: q.boolean('B?') } });
+    await createDecisionClient({ providers: { spy } }).decide({ input: 'x', questions: { a: q.boolean('A?') } });
+    expect(m.calls).toHaveLength(2);
+    expect(chunks).toEqual([undefined]);
+    const split: unknown[] = [];
+    const splitter = createMockProvider({ limits: { maxQuestions: 1 }, respond: (_req, ctx) => (split.push(ctx.chunk), {}) });
+    await createDecisionClient({ providers: { splitter }, maxConcurrentChunks: 1 }).decide({ input: 'x', questions: { a: q.boolean('A?'), b: q.boolean('B?') } });
+    expect(split).toEqual([{ index: 0, count: 2 }, { index: 1, count: 2 }]);
+  });
+});
