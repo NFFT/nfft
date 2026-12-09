@@ -93,6 +93,11 @@ export interface FailureEvent extends CallContext {
  */
 export interface DecisionHooks {
   onAttempt?: ((event: AttemptEvent) => void) | undefined;
+  /**
+   * Once per attempt that failed: in transport, with an error response, or
+   * after a response arrived (a refusal without `allowRefusals`, an answer of
+   * the wrong type). Each matches one `attempts` entry with an `error`.
+   */
   onAttemptFailed?: ((event: AttemptFailedEvent) => void) | undefined;
   onTargetSkipped?: ((event: TargetSkippedEvent) => void) | undefined;
   onFallback?: ((event: FallbackEvent) => void) | undefined;

@@ -526,7 +526,8 @@ API keys are never placed in URLs or error messages.
 ```ts
 const off = decisions.on({
   onAttempt: (e) => {},                // { requestId, target, attempt, targetIndex }
-  onAttemptFailed: (e) => {},          // + error, durationMs, retryInMs?
+  onAttemptFailed: (e) => {},          // + error, durationMs, retryInMs?; once per failed attempt,
+                                       //   including a refusal or malformed answer
   onTargetSkipped: (e) => {},          // disabled / circuit open / unsupported
   onFallback: (e) => metrics.inc('decision_fallback', { from: e.from.label, to: e.to.label, code: e.error.code }),
   onEscalate: (e) => {},

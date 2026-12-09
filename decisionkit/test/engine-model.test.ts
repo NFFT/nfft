@@ -273,6 +273,9 @@ interface Observed {
   /** Per target, per call: whether the call finished or was aborted. */
   calls: Array<Array<{ finished: boolean; aborted: boolean }>>;
   pendingTimers: number;
+  /** `provider#attempt` of every onAttempt event, and `provider#attempt code` of every onAttemptFailed. */
+  started: string[];
+  failed: string[];
 }
 
 async function run(s: Scenario): Promise<Observed> {
@@ -319,6 +322,8 @@ async function run(s: Scenario): Promise<Observed> {
   let terminalHooks = 0;
   let hedges = 0;
   let settledAt = -1;
+  const started: string[] = [];
+  const failed: string[] = [];
   const client = createDecisionClient({
     providers,
     route: Object.keys(providers),
@@ -341,6 +346,8 @@ async function run(s: Scenario): Promise<Observed> {
         settledAt = clock.now() - t0;
       },
       onHedge: () => void hedges++,
+      onAttempt: (e) => void started.push(`${e.target.provider}#${e.attempt}`),
+      onAttemptFailed: (e) => void failed.push(`${e.target.provider}#${e.attempt} ${e.error.code}`),
     },
   });
 
@@ -355,7 +362,7 @@ async function run(s: Scenario): Promise<Observed> {
     .finally(() => (done = true));
   // Every scenario ends well within this horizon (4 targets x 2 calls x 400 ms).
   for (let i = 0; i < 40 && !done; i++) await clock.advance(100);
-  return { ...observed, settledAt, terminalHooks, hedges, calls, pendingTimers: clock.pendingTimers };
+  return { ...observed, settledAt, terminalHooks, hedges, calls, pendingTimers: clock.pendingTimers, started, failed };
 }
 
 function checkInvariants(s: Scenario, o: Observed, expected: Expected): void {
@@ -370,6 +377,17 @@ function checkInvariants(s: Scenario, o: Observed, expected: Expected): void {
     const records = attempts.filter((a) => a.provider === `t${i}` && a.attempt > 0);
     expect(records.length, `t${i}: one attempt record per provider call`).toBe(calls.length);
   }
+  // Events and records agree: one onAttempt per attempt record, and one
+  // onAttemptFailed per failed record, except cancellations (a caller abort, the
+  // overall deadline, a hedge loser), which end the attempt without a failure event.
+  const real = attempts.filter((a) => a.attempt > 0);
+  expect([...o.started].sort(), 'one onAttempt per attempt record').toEqual(real.map((a) => `${a.provider}#${a.attempt}`).sort());
+  const failedRecords = real.filter((a) => a.error).map((a) => `${a.provider}#${a.attempt} ${a.error!.code}`);
+  for (const event of o.failed) expect(failedRecords, 'every onAttemptFailed has its record').toContain(event);
+  const unreported = failedRecords.filter((r) => !o.failed.includes(r));
+  // Without an overall deadline every timeout is an attempt's own, which is reported.
+  const cancelled = s.timeoutMs === undefined ? / aborted$/ : / (aborted|timeout)$/;
+  for (const r of unreported) expect(r, 'only cancelled attempts go unreported').toMatch(cancelled);
   if (s.timeoutMs !== undefined) expect(o.settledAt, 'settles by the deadline').toBeLessThanOrEqual(s.timeoutMs);
   if (s.abortAt !== undefined) {
     expect(o.settledAt, 'settles by the caller abort').toBeLessThanOrEqual(s.abortAt);

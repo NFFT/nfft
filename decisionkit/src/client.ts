@@ -38,8 +38,8 @@ import type {
 
 /**
  * Asks another target for a second opinion when a successful answer is not
- * confident enough. Either a predicate over the result (one that throws counts
- * as `false`), or a declarative rule: escalate when any (listed) question is a
+ * confident enough. Either a synchronous predicate over the result (one that
+ * throws counts as `false`), or a declarative rule: escalate when any (listed) question is a
  * refusal or its `confidence` is below `minConfidence` (for `multi`, any
  * option's max(p, 1 − p)).
  *
@@ -122,7 +122,8 @@ export interface DecisionClientConfig<Refusals extends boolean = false> {
   attemptTimeoutMs?: number | undefined;
   /**
    * Which errors move on to the next target: a list of error codes or a
-   * predicate (one that throws means no). Default: every error. `aborted`
+   * synchronous predicate (one that throws means no; an async function is
+   * rejected when configured). Default: every error. `aborted`
    * never falls back; a skipped target (disabled, open circuit, …) always does.
    */
   fallbackOn?: FallbackPolicy | undefined;
@@ -1091,11 +1092,8 @@ export class DecisionClient<Refusals extends boolean = false> {
   private shouldFallback(error: DecisionError, settings: DecisionClientSettings): boolean {
     if (error.code === 'aborted') return false;
     const policy = settings.fallbackOn;
-    try {
-      return typeof policy === 'function' ? policy(error) : policy.includes(error.code);
-    } catch {
-      return false;
-    }
+    if (typeof policy !== 'function') return policy.includes(error.code);
+    return predicateHolds(() => policy(error));
   }
 
   private async runTarget(run: TargetRun): Promise<TargetOutcome> {
@@ -1189,8 +1187,18 @@ export class DecisionClient<Refusals extends boolean = false> {
       if (!attempts.some((a) => a.error === error)) {
         const own = attempts.slice(firstRecord).reverse().find((a) => a.target === label && !a.error);
         if (roundTripsDone && own) {
-          // Raised after every round-trip succeeded (finalization): it belongs to the last attempt.
+          // Raised after every round-trip succeeded (finalization: a refusal, an
+          // answer of the wrong type): it belongs to the last attempt, and is
+          // reported like any failed attempt. Never retried, so no retryInMs.
           own.error = error;
+          this.notify(run.call, 'onAttemptFailed', {
+            requestId,
+            target: targetInfo,
+            attempt: own.attempt,
+            targetIndex: index,
+            error,
+            durationMs: own.durationMs,
+          });
         } else if (!(error.code === 'aborted' || error === run.interrupted())) {
           // Not tied to an attempt. Cancellations while no attempt was in
           // flight (e.g. during a backoff) need no record of their own.
@@ -1397,9 +1405,29 @@ function checkEscalateIds(policy: DecideOptions['escalate'], questions: Question
   );
 }
 
-function shouldEscalate(policy: EscalationPolicy, result: UntypedDecisionResult): boolean {
+/**
+ * Runs a user predicate (`fallbackOn`, `escalate`): one that throws counts as
+ * false. A promise (an async function from JavaScript; the types forbid it)
+ * is not awaited: it counts as false, and its rejection is handled so it can
+ * never become an unhandled rejection.
+ */
+function predicateHolds(run: () => unknown): boolean {
+  let value: unknown;
   try {
-    if (typeof policy === 'function') return policy(result);
+    value = run();
+  } catch {
+    return false;
+  }
+  if (value !== null && typeof value === 'object' && typeof (value as PromiseLike<unknown>).then === 'function') {
+    Promise.resolve(value).then(undefined, () => {});
+    return false;
+  }
+  return Boolean(value);
+}
+
+function shouldEscalate(policy: EscalationPolicy, result: UntypedDecisionResult): boolean {
+  if (typeof policy === 'function') return predicateHolds(() => policy(result));
+  try {
     // Ids the request did not ask are ignored (e.g. `ask()`, or a narrower request).
     const ids = (policy.questions ?? Object.keys(result.answers)).filter((id) => Object.hasOwn(result.answers, id));
     return ids.some((id) => {
@@ -1743,6 +1771,13 @@ function checkShapes(
   if (ids !== undefined && (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string'))) {
     throw configError(`${where}.escalate.questions must be a list of question ids, e.g. ['damaged'], got ${show(ids)}`);
   }
+  for (const key of ['escalate', 'fallbackOn'] as const) {
+    if (isAsyncFunction(o[key])) {
+      throw configError(
+        `${where}.${key} must be a synchronous function: the client does not await it, so a promise would never count as true`,
+      );
+    }
+  }
   if (o.hedge !== undefined && o.hedge !== false && !isPlainObject(o.hedge)) {
     throw configError(`${where}.hedge must be { afterMs } or false, got ${show(o.hedge)}`);
   }
@@ -1760,6 +1795,12 @@ function checkShapes(
       );
     }
   }
+}
+
+function isAsyncFunction(value: unknown): boolean {
+  if (typeof value !== 'function') return false;
+  const kind = (value as { constructor?: { name?: unknown } }).constructor?.name;
+  return kind === 'AsyncFunction' || kind === 'AsyncGeneratorFunction';
 }
 
 /** The fields of an object that are not undefined (undefined means "keep the current value"). */

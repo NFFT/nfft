@@ -143,7 +143,13 @@ default mode, `limits.modalities: 'text'` would pass `includes`), a `preset`
 that a preset `type` would ignore, and unknown keys in questions and their
 option specs. Each adapter declares its options' kinds next to their keys.
 Async hooks are not awaited, but their rejections go to `onHookError` like
-thrown errors, so a failing metrics sink can never take the process down.
+thrown errors, so a failing metrics sink can never take the process down. The `fallbackOn`
+and `escalate` predicates must be synchronous: an async function is refused
+when configured, and a promise returned anyway counts as false with its
+rejection handled. Events and records agree: every `attempts` entry with an
+attempt number had one `onAttempt`, and every failed one an `onAttemptFailed`,
+except attempts cut off by a cancellation (caller abort, overall deadline,
+losing hedge); the engine model test checks this on every seed.
 
 Provider names in routes are deliberately not checked at compile time: the
 type cannot tell a literal typo from a `string[]` read from config, and the
