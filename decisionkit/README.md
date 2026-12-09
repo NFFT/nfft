@@ -649,7 +649,9 @@ const inHouse: DecisionProvider = {
   limits: () => ({ maxQuestions: 100, minChoiceOptions: 2, maxChoiceOptions: 50,
                    minScoreLevels: 2, maxScoreLevels: 10, modalities: ['text'], mediaUrls: false }),
   async decide(request, ctx) {
-    // request.questions: [id, { type: 'boolean' | 'choice' | 'score', … }][];
+    // request.questions: [id, { type: 'boolean' | 'choice' | 'score', … }][]
+    //   (a `multi` question arrives as one boolean question per option, with ids
+    //   such as 'tags[0]'; answer each entry under the id it came with);
     // ctx: { model, signal, fetch, attempt, now(), sleep? } — use ctx.now / ctx.sleep
     // rather than Date.now / setTimeout so tests with a ManualClock stay virtual
     return { answers: { /* id → { type: 'boolean', probability } | … */ }, raw: null };
