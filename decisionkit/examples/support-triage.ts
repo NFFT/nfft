@@ -2,7 +2,7 @@
  * Support-ticket triage with a hosted primary, a hosted fallback and a local
  * last resort. Run with: GEMINI_API_KEY=… TYPESAFE_API_KEY=… npx tsx examples/support-triage.ts
  */
-import { AllTargetsFailedError, createDecisionClient, q } from '../src/index.js';
+import { AllTargetsFailedError, DecisionError, createDecisionClient, q } from '../src/index.js';
 
 const decisions = createDecisionClient({
   providers: {
@@ -44,6 +44,10 @@ try {
   if (error instanceof AllTargetsFailedError) {
     console.error('No decision provider could answer:');
     for (const a of error.attempts) console.error(` - ${a.target} #${a.attempt}: ${a.error?.code} ${a.error?.message}`);
+    process.exitCode = 1;
+  } else if (error instanceof DecisionError && error.code === 'timeout') {
+    // The call's own 15 s budget ran out before any target answered.
+    console.error(`No decision within the time budget: ${error.message}`);
     process.exitCode = 1;
   } else throw error;
 }
