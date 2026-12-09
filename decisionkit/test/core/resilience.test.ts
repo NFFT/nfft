@@ -150,8 +150,8 @@ describe('CircuitBreaker: permits, reconfiguration and recovery', () => {
   }
 
   it('hands out plain (non-probe) permits while closed or disabled', () => {
-    expect(setup().cb.tryAcquire()).toEqual({ probe: false });
-    expect(setup({ enabled: false }).cb.tryAcquire()).toEqual({ probe: false });
+    expect(setup().cb.tryAcquire()).toMatchObject({ probe: false });
+    expect(setup({ enabled: false }).cb.tryAcquire()).toMatchObject({ probe: false });
   });
 
   it('measures the cooldown from when the circuit opened', () => {
@@ -162,7 +162,7 @@ describe('CircuitBreaker: permits, reconfiguration and recovery', () => {
     tick(999);
     expect(cb.tryAcquire()).toBeUndefined();
     tick(1);
-    expect(cb.tryAcquire()).toEqual({ probe: true });
+    expect(cb.tryAcquire()).toMatchObject({ probe: true });
   });
 
   it('a disabled breaker records nothing', () => {
@@ -179,7 +179,7 @@ describe('CircuitBreaker: permits, reconfiguration and recovery', () => {
     cb.updatePolicy({ ...DEFAULT_CIRCUIT_POLICY, enabled: false });
     expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
     cb.updatePolicy({ ...DEFAULT_CIRCUIT_POLICY, failureThreshold: 1 });
-    expect(cb.tryAcquire()).toEqual({ probe: false });
+    expect(cb.tryAcquire()).toMatchObject({ probe: false });
   });
 
   it('updatePolicy applies a new threshold but keeps an enabled circuit open', () => {
@@ -211,8 +211,8 @@ describe('CircuitBreaker: permits, reconfiguration and recovery', () => {
     expect(cb.tryAcquire()?.probe).toBe(true);
     cb.recordFailure(err('invalid_request'));
     expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
-    expect(cb.tryAcquire()).toEqual({ probe: false });
-    expect(cb.tryAcquire()).toEqual({ probe: false });
+    expect(cb.tryAcquire()).toMatchObject({ probe: false });
+    expect(cb.tryAcquire()).toMatchObject({ probe: false });
   });
 
   it('while closed, a caller-mistake error neither counts nor resets the failure streak', () => {
@@ -229,7 +229,7 @@ describe('CircuitBreaker: permits, reconfiguration and recovery', () => {
     cb.recordFailure(err('server'));
     cb.reset();
     expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
-    expect(cb.tryAcquire()).toEqual({ probe: false });
+    expect(cb.tryAcquire()).toMatchObject({ probe: false });
   });
 });
 
@@ -288,5 +288,50 @@ describe('http helpers', () => {
       'overloaded',
       'overloaded',
     ]);
+  });
+});
+
+describe('CircuitBreaker: outcomes of permits from an older generation are ignored', () => {
+  const make = (failureThreshold: number) => {
+    let now = 0;
+    const cb = new CircuitBreaker({ enabled: true, failureThreshold, cooldownMs: 100 }, () => now);
+    return { cb, tick: (ms: number) => (now += ms) };
+  };
+
+  it('failures of requests sent before reset() do not count against the fresh circuit', () => {
+    const { cb } = make(2);
+    const old1 = cb.tryAcquire()!;
+    const old2 = cb.tryAcquire()!;
+    cb.reset(); // e.g. updateProvider rotated the key while both were in flight
+    cb.recordFailure(err('authentication'), old1);
+    cb.recordFailure(err('authentication'), old2);
+    expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
+    // Requests admitted after the reset do count.
+    cb.recordFailure(err('authentication'), cb.tryAcquire()!);
+    cb.recordFailure(err('authentication'), cb.tryAcquire()!);
+    expect(cb.snapshot().state).toBe('open');
+  });
+
+  it('a request admitted before the circuit opened cannot close it, or re-open the probe', () => {
+    const { cb, tick } = make(1);
+    const early = cb.tryAcquire()!;
+    cb.recordFailure(err('server'), cb.tryAcquire()!);
+    expect(cb.snapshot().state).toBe('open');
+    cb.recordSuccess(early);
+    expect(cb.snapshot().state).toBe('open');
+    tick(100);
+    const probe = cb.tryAcquire()!;
+    expect(probe.probe).toBe(true);
+    cb.recordFailure(err('server'), early); // stale: must not re-open around the probe
+    expect(cb.tryAcquire()).toBeUndefined(); // the probe slot is still taken
+    cb.recordSuccess(probe);
+    expect(cb.snapshot()).toEqual({ state: 'closed', consecutiveFailures: 0 });
+  });
+
+  it('a permit-less outcome still counts (direct use of the breaker)', () => {
+    const { cb } = make(1);
+    cb.reset();
+    cb.recordFailure(err('server'));
+    expect(cb.snapshot().state).toBe('open');
   });
 });

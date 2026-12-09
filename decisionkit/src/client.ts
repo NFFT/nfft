@@ -197,6 +197,8 @@ export class DecisionClient<Refusals extends boolean = false> {
   private readonly routes = new Map<string, ResolvedTarget[]>();
   private active: RouteRef;
   private readonly disabled = new Set<string>();
+  /** Calls waiting to hedge while every later target is disabled; woken by enable(). */
+  private readonly onEnable = new Set<() => void>();
   private readonly circuits = new Map<string, CircuitBreaker>();
   private readonly hooks: DecisionHooks[] = [];
   private settings: DecisionClientSettings;
@@ -229,9 +231,9 @@ export class DecisionClient<Refusals extends boolean = false> {
       circuitBreaker: { ...DEFAULT_CIRCUIT_POLICY, ...stripUndefined<CircuitBreakerPolicy>(config.circuitBreaker) },
       timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       attemptTimeoutMs: config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
-      fallbackOn: config.fallbackOn ?? defaultFallbackOn,
-      escalate: config.escalate || undefined,
-      hedge: config.hedge || undefined,
+      fallbackOn: config.fallbackOn === undefined ? defaultFallbackOn : ownFallbackOn(config.fallbackOn),
+      escalate: ownEscalate(config.escalate),
+      hedge: ownHedge(config.hedge),
       allowRefusals: config.allowRefusals ?? false,
       maxConcurrentChunks: config.maxConcurrentChunks ?? 4,
     };
@@ -432,6 +434,10 @@ export class DecisionClient<Refusals extends boolean = false> {
     }
     this.providers.delete(name);
     this.providerConfigs.delete(name);
+    // A provider added later under the same name starts enabled.
+    for (const label of [...this.disabled]) {
+      if (label === name || label.startsWith(`${name}/`)) this.disabled.delete(label);
+    }
     this.resetCircuitsOf(name);
     return this;
   }
@@ -449,7 +455,7 @@ export class DecisionClient<Refusals extends boolean = false> {
   enable(providerOrTarget: string): this {
     const name = normalizeDisableName(providerOrTarget);
     if (!this.disabled.has(name)) this.checkDisableName(name);
-    this.disabled.delete(name);
+    if (this.disabled.delete(name)) for (const wake of [...this.onEnable]) wake();
     return this;
   }
 
@@ -519,9 +525,9 @@ export class DecisionClient<Refusals extends boolean = false> {
     if (patch.circuitBreaker) next.circuitBreaker = { ...this.settings.circuitBreaker, ...stripUndefined<CircuitBreakerPolicy>(patch.circuitBreaker) };
     if (patch.timeoutMs !== undefined) next.timeoutMs = patch.timeoutMs;
     if (patch.attemptTimeoutMs !== undefined) next.attemptTimeoutMs = patch.attemptTimeoutMs;
-    if (patch.fallbackOn !== undefined) next.fallbackOn = patch.fallbackOn;
-    if (patch.escalate !== undefined) next.escalate = patch.escalate || undefined;
-    if (patch.hedge !== undefined) next.hedge = patch.hedge || undefined;
+    if (patch.fallbackOn !== undefined) next.fallbackOn = ownFallbackOn(patch.fallbackOn);
+    if (patch.escalate !== undefined) next.escalate = ownEscalate(patch.escalate);
+    if (patch.hedge !== undefined) next.hedge = ownHedge(patch.hedge);
     if (patch.maxConcurrentChunks !== undefined) next.maxConcurrentChunks = patch.maxConcurrentChunks;
     validateSettings(next);
     this.settings = next;
@@ -747,7 +753,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       return fail(toDecisionError(error));
     }
 
-    const escalate = options.escalate === false ? undefined : (options.escalate ?? settings.escalate);
+    const escalate = options.escalate === undefined ? settings.escalate : ownEscalate(options.escalate);
     // ask() returns one answer, never a refusal: a refusal falls back like a failure.
     const allowRefusals = via === 'ask()' ? false : (options.allowRefusals ?? settings.allowRefusals);
     const timeoutMs = options.timeoutMs ?? settings.timeoutMs;
@@ -774,7 +780,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     // Attempts currently waiting on a provider, so cancelled ones still show up in `attempts`.
     const inflight = new Map<AttemptRecord, number>();
 
-    const hedge = options.hedge === false ? undefined : (options.hedge ?? settings.hedge);
+    const hedge = options.hedge === undefined ? settings.hedge : ownHedge(options.hedge);
     const maxParallel = hedge ? (hedge.maxParallel ?? 2) : 1;
 
     // Targets are launched in route order. Sequentially, the next one starts
@@ -798,10 +804,16 @@ export class DecisionClient<Refusals extends boolean = false> {
       return best;
     };
 
+    // What each launched target was when it started (label, model): events and
+    // cancellation must name the target that ran, even after updateProvider or
+    // removeProvider changed what the route's entry resolves to now.
+    const launched = new Map<number, TargetInfo>();
+
     const launch = (): void => {
       if (nextIndex >= targets.length) return;
       const index = nextIndex++;
       const target = targets[index]!;
+      launched.set(index, this.info(target));
       const abort = new AbortController();
       const linked = anySignal([callSignal.signal, abort.signal]);
       lastLaunchAt = this.clock.now();
@@ -837,7 +849,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       const cancelled = [...running.keys()].filter(which);
       if (cancelled.length === 0) return;
       const error = typeof reason === 'string' ? new DecisionError({ code: 'aborted', message: `cancelled: ${reason}` }) : reason;
-      const labels = new Set(cancelled.map((i) => this.label(targets[i]!)));
+      const labels = new Set(cancelled.map((i) => launched.get(i)!.label));
       const now = this.clock.now();
       for (const [record, startedAt] of inflight) {
         if (!labels.has(record.target)) continue;
@@ -883,15 +895,24 @@ export class DecisionClient<Refusals extends boolean = false> {
     try {
       launch();
       while (running.size > 0) {
-        const canHedge =
-          hedge !== undefined && !terminal && running.size < maxParallel && this.nextEnabled(targets, nextIndex) !== undefined;
+        const mayHedge = hedge !== undefined && !terminal && running.size < maxParallel && nextIndex < targets.length;
         let cancelHedgeTimer = (): void => {};
         const contenders: Array<Promise<Settled>> = [...running.values()].map((r) => r.promise);
-        if (canHedge) {
+        if (mayHedge && this.nextEnabled(targets, nextIndex) !== undefined) {
           const wait = Math.max(0, lastLaunchAt + hedge.afterMs - this.clock.now());
           contenders.push(
             new Promise<Settled>((resolve) => {
               cancelHedgeTimer = this.clock.setTimer(() => resolve({ kind: 'hedge' }), wait);
+            }),
+          );
+        } else if (mayHedge) {
+          // Every later target is disabled: one enabled mid-call (it was not
+          // reached yet) is hedged to like any other, so wait for enable() too.
+          contenders.push(
+            new Promise<Settled>((resolve) => {
+              const wake = (): void => resolve({ kind: 'enabled' });
+              this.onEnable.add(wake);
+              cancelHedgeTimer = () => this.onEnable.delete(wake);
             }),
           );
         }
@@ -906,11 +927,14 @@ export class DecisionClient<Refusals extends boolean = false> {
           return fail(stop);
         }
 
+        // A later target was enabled: arm the hedge timer for it on the next pass.
+        if (settled.kind === 'enabled') continue;
+
         if (settled.kind === 'hedge') {
           // Targets may have been disabled while the timer ran.
           const to = this.nextEnabled(targets, nextIndex);
           if (!to) continue;
-          const from = [...running.keys()].map((i) => this.info(targets[i]!));
+          const from = [...running.keys()].map((i) => launched.get(i)!);
           this.notify(call, 'onHedge', { requestId, from, to: this.info(to) });
           hedged = true;
           // Disabled targets in between are launched too: they are skipped
@@ -956,7 +980,7 @@ export class DecisionClient<Refusals extends boolean = false> {
           terminalAt = index;
           // Targets after this one are hedges a sequential call would never
           // have started: stop them. Earlier ones may still answer.
-          cancelRunning(`${this.label(targets[index]!)} failed with ${error.code}, which does not fall back`, (i) => i > index);
+          cancelRunning(`${launched.get(index)!.label} failed with ${error.code}, which does not fall back`, (i) => i > index);
         }
         if (terminal) {
           if (running.size > 0) continue;
@@ -966,7 +990,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         if (running.size < maxParallel) {
           const next = this.nextEnabled(targets, nextIndex);
           if (next && !outcome.skipped) {
-            this.notify(call, 'onFallback', { requestId, from: this.info(targets[index]!), to: this.info(next), error });
+            this.notify(call, 'onFallback', { requestId, from: launched.get(index)!, to: this.info(next), error });
           }
           launch();
         }
@@ -1065,7 +1089,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         allowRefusals: run.allowRefusals,
         warnings,
       });
-      breaker.recordSuccess();
+      breaker.recordSuccess(permit);
       const lastAttempt = [...attempts].reverse().find((a) => a.target === label);
       return {
         ok: true,
@@ -1092,7 +1116,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     } catch (thrown) {
       const error = run.interrupted() ?? toDecisionError(thrown, { provider: target.provider, model });
       if (error.code === 'aborted' || (error.code === 'timeout' && run.interrupted())) breaker.release(permit);
-      else breaker.recordFailure(error);
+      else breaker.recordFailure(error, permit);
       if (!attempts.some((a) => a.error === error)) {
         const own = attempts.slice(firstRecord).reverse().find((a) => a.target === label && !a.error);
         if (roundTripsDone && own) {
@@ -1272,7 +1296,7 @@ export type ConfigPatch = {
     | undefined;
 };
 
-type Settled = { kind: 'hedge' } | { kind: 'settled'; index: number; outcome: TargetOutcome };
+type Settled = { kind: 'hedge' } | { kind: 'enabled' } | { kind: 'settled'; index: number; outcome: TargetOutcome };
 
 type TargetOutcome =
   | {
@@ -1603,6 +1627,22 @@ function isPlainObjectLike(v: unknown): v is object {
  * `allowRefusals: 'false'` from an env var) would otherwise be dropped or
  * misread silently.
  */
+// Policies are copied (and frozen) when stored: a caller mutating the object
+// it passed must not change validated settings, or a call already running.
+function ownHedge(h: HedgePolicy | false | undefined): HedgePolicy | undefined {
+  return h ? Object.freeze({ ...h }) : undefined;
+}
+
+function ownEscalate(e: EscalationPolicy | false | undefined): EscalationPolicy | undefined {
+  if (!e) return undefined;
+  if (typeof e === 'function') return e;
+  return Object.freeze({ ...e, ...(e.questions && { questions: Object.freeze([...e.questions]) }) });
+}
+
+function ownFallbackOn(f: FallbackPolicy): FallbackPolicy {
+  return typeof f === 'function' ? f : Object.freeze([...f]);
+}
+
 function checkShapes(
   where: string,
   o: { retry?: unknown; circuitBreaker?: unknown; escalate?: unknown; hedge?: unknown; fallbackOn?: unknown; allowRefusals?: unknown },

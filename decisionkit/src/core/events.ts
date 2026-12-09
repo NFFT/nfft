@@ -78,20 +78,21 @@ export interface FailureEvent extends CallContext {
 }
 
 /**
- * Observability hooks. Hooks are called synchronously; exceptions thrown by a
- * hook never break a request (they go to the client's `onHookError`, if set).
+ * Observability hooks. Hooks are called synchronously and not awaited; a hook
+ * that throws (or returns a promise that rejects) never breaks a request: the
+ * error goes to the client's `onHookError`, if set. Every hook may be `undefined`.
  */
 export interface DecisionHooks {
-  onAttempt?(event: AttemptEvent): void;
-  onAttemptFailed?(event: AttemptFailedEvent): void;
-  onTargetSkipped?(event: TargetSkippedEvent): void;
-  onFallback?(event: FallbackEvent): void;
+  onAttempt?: ((event: AttemptEvent) => void) | undefined;
+  onAttemptFailed?: ((event: AttemptFailedEvent) => void) | undefined;
+  onTargetSkipped?: ((event: TargetSkippedEvent) => void) | undefined;
+  onFallback?: ((event: FallbackEvent) => void) | undefined;
   /** A target answered, but the escalation policy asked the next target for a second opinion. */
-  onEscalate?(event: EscalationEvent): void;
+  onEscalate?: ((event: EscalationEvent) => void) | undefined;
   /** A slow target got company: the next target was started in parallel. */
-  onHedge?(event: HedgeEvent): void;
-  onSuccess?(event: SuccessEvent): void;
-  onFailure?(event: FailureEvent): void;
+  onHedge?: ((event: HedgeEvent) => void) | undefined;
+  onSuccess?: ((event: SuccessEvent) => void) | undefined;
+  onFailure?: ((event: FailureEvent) => void) | undefined;
 }
 
 export type HookErrorHandler = (error: unknown, hook: keyof DecisionHooks) => void;
@@ -112,10 +113,13 @@ export function emit<K extends keyof DecisionHooks>(
       // ignored
     }
   };
-  for (const h of hooks) {
-    const fn = h[name] as ((e: typeof event) => unknown) | undefined;
-    if (!fn) continue;
+  // A snapshot: a hook that unsubscribes itself (or subscribes another) while
+  // the event is emitted must not make the next hook miss it, or see it twice.
+  for (const h of [...hooks]) {
     try {
+      // Looked up inside the try: a getter or Proxy that throws is a hook error too.
+      const fn = h[name] as ((e: typeof event) => unknown) | undefined;
+      if (!fn) continue;
       const returned = fn.call(h, event);
       if (isThenable(returned)) Promise.resolve(returned).then(undefined, report);
     } catch (error) {

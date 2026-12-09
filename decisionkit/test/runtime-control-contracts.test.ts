@@ -94,13 +94,15 @@ describe('provider lifecycle', () => {
     expect(client.status().providers).toEqual(['a', 'b']);
   });
 
-  it('enable() still undoes a disable() after the provider was removed', () => {
+  it('removing a provider drops its disables, so a provider re-added under the name starts enabled', () => {
     const { client } = setup({ a: createMockProvider(), b: createMockProvider() }, { route: ['a'] });
     client.disable('b');
+    client.disable('b/mock-model');
     client.removeProvider('b');
-    client.enable('b');
     expect(client.status().disabled).toEqual([]);
-    expect(() => client.enable('zzz')).toThrow(/unknown provider "zzz"/);
+    expect(() => client.enable('b')).toThrow(/unknown provider "b"/);
+    client.addProvider('b', createMockProvider());
+    expect(client.status().disabled).toEqual([]);
   });
 });
 

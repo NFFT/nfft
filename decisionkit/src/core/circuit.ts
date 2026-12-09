@@ -19,6 +19,12 @@ export const DEFAULT_CIRCUIT_POLICY: CircuitBreakerPolicy = Object.freeze({
 /** Proof that `tryAcquire` admitted a request. */
 export interface CircuitPermit {
   readonly probe: boolean;
+  /**
+   * The breaker generation that issued it. `reset()` and every opening start
+   * a new generation; outcomes of older permits are ignored, so requests sent
+   * under an old key (or before a reset) cannot re-open a fresh circuit.
+   */
+  readonly generation: number;
 }
 
 export type CircuitState = 'closed' | 'open' | 'half_open';
@@ -42,6 +48,7 @@ export class CircuitBreaker {
   private openedAt = 0;
   /** The permit of the request currently probing a half-open circuit. */
   private probe: CircuitPermit | undefined;
+  private generation = 0;
 
   constructor(
     private policy: CircuitBreakerPolicy,
@@ -58,7 +65,7 @@ export class CircuitBreaker {
    * circuit is half-open, the permit claims the single probe slot.
    */
   tryAcquire(): CircuitPermit | undefined {
-    if (!this.policy.enabled) return { probe: false };
+    if (!this.policy.enabled) return { probe: false, generation: this.generation };
     if (this.state === 'open') {
       if (this.now() - this.openedAt < this.policy.cooldownMs) return undefined;
       this.state = 'half_open';
@@ -66,10 +73,10 @@ export class CircuitBreaker {
     }
     if (this.state === 'half_open') {
       if (this.probe) return undefined;
-      this.probe = { probe: true };
+      this.probe = { probe: true, generation: this.generation };
       return this.probe;
     }
-    return { probe: false };
+    return { probe: false, generation: this.generation };
   }
 
   /**
@@ -81,14 +88,20 @@ export class CircuitBreaker {
     if (permit === this.probe) this.probe = undefined;
   }
 
-  recordSuccess(): void {
+  /** Whether an outcome counts: a permit from an older generation does not. */
+  private current(permit: CircuitPermit | undefined): boolean {
+    return permit === undefined || permit.generation === this.generation;
+  }
+
+  recordSuccess(permit?: CircuitPermit): void {
+    if (!this.current(permit)) return;
     this.state = 'closed';
     this.failures = 0;
     this.probe = undefined;
   }
 
-  recordFailure(error: DecisionError): void {
-    if (!this.policy.enabled) return;
+  recordFailure(error: DecisionError, permit?: CircuitPermit): void {
+    if (!this.policy.enabled || !this.current(permit)) return;
     if (!countsAgainstCircuit(error)) {
       // The target answered; it is healthy even though the request was bad.
       if (this.state === 'half_open') this.recordSuccess();
@@ -99,6 +112,8 @@ export class CircuitBreaker {
       this.state = 'open';
       this.openedAt = this.now();
       this.probe = undefined;
+      // Requests admitted before the opening report into the past.
+      this.generation += 1;
     }
   }
 
@@ -106,6 +121,7 @@ export class CircuitBreaker {
     this.state = 'closed';
     this.failures = 0;
     this.probe = undefined;
+    this.generation += 1;
   }
 
   snapshot(): CircuitSnapshot {
