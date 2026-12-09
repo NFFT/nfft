@@ -194,13 +194,17 @@ function mostRelevant(attempts: readonly AttemptRecord[]): DecisionError | undef
  * other field (status, ids, body, cause, retry advice). Changing only the code
  * re-derives `retryable` from it.
  */
-export function reclassify(error: DecisionError, change: { code?: DecisionErrorCode; retryable?: boolean }): DecisionError {
+export function reclassify(
+  error: DecisionError,
+  change: { code?: DecisionErrorCode; retryable?: boolean; message?: string; status?: number },
+): DecisionError {
   const code = change.code ?? error.code;
+  const status = change.status ?? error.status;
   return new DecisionError({
     code,
-    message: error.message,
+    message: change.message ?? error.message,
     retryable: change.retryable ?? (change.code === undefined ? error.retryable : RETRYABLE_CODES.has(code)),
-    ...(error.status !== undefined && { status: error.status }),
+    ...(status !== undefined && { status }),
     ...(error.provider !== undefined && { provider: error.provider }),
     ...(error.model !== undefined && { model: error.model }),
     ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
@@ -248,6 +252,9 @@ export function codeForStatus(status: number): DecisionErrorCode {
   if (status === 409) return 'server';
   if (status === 429) return 'rate_limited';
   if (status === 503 || status === 529) return 'overloaded';
+  // Not Implemented: the server cannot serve this request at all (e.g. a local
+  // server whose loaded model is not a decision model); retrying cannot help.
+  if (status === 501) return 'unsupported';
   if (status >= 500) return 'server';
   return 'invalid_request';
 }

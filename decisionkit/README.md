@@ -469,19 +469,23 @@ Every failure is a `DecisionError` with a stable `code`:
 | `not_found` | Unknown model or endpoint | no |
 | `rate_limited` | 429; `retryAfterMs` when the server said | yes |
 | `quota_exceeded` | Out of credit (`insufficient_quota`, 402) | no |
-| `overloaded` / `server` | 503/529 / other 5xx and 409 | yes |
+| `overloaded` / `server` | 503/529 / other 5xx (except 501) and 409 | yes |
 | `timeout` / `network` | Attempt timed out (also your own fetch's timeout, 408, 504) / connection failed | yes |
-| `invalid_response` | Empty/unparseable body (retried), or an answer that breaks the schema (not retried) | if transient |
+| `invalid_response` | Empty/unparseable body or a 2xx carrying an error object (retried), or an answer that breaks the schema (not retried) | if transient |
 | `content_blocked` | Safety block or refusal | no |
-| `unsupported` | Target cannot serve this input: skipped up front (limits, modality), or a failed attempt when the adapter finds it while encoding (e.g. a media type) | no |
+| `unsupported` | Target cannot serve this input: skipped up front (limits, modality), or a failed attempt when the adapter finds it while encoding (e.g. a media type) or the server answers 501 (e.g. a local model that is not a decision model) | no |
 | `circuit_open` | Target temporarily disabled by its breaker | (skipped) |
 | `disabled` | Target or provider switched off with `disable()` | (skipped) |
 | `aborted` | Your `AbortSignal` fired (or a hedge loser was cancelled) | never falls back |
-| `configuration` | Bad client config or option, including an unknown option key (`baseURL`: "did you mean `baseUrl`?") | — |
+| `configuration` | Bad client config or option, including an unknown option key (`baseURL`: "did you mean `baseUrl`?"), or a key or header that is not a valid HTTP header value (a line break inside it) | no |
 | `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
 
 OpenAI's `x-should-retry` response header, when present, overrides the
-table's retry decision for that response.
+table's retry decision for that response. A 2xx body that carries an error
+object instead of answers (some gateways report billing and upstream
+failures this way) is classified by its `error.code` when that is an HTTP
+status (`{ error: { code: 402 } }` → `quota_exceeded`), keeping the
+provider's message.
 
 With the default `fallbackOn` every failure moves on to the next target, so
 when nothing answers `decide()` throws an `AllTargetsFailedError` (code
@@ -518,7 +522,10 @@ try {
 }
 ```
 
-API keys are never placed in URLs or error messages.
+API keys are never placed in URLs or error messages. Credentials you put in
+a `baseUrl` yourself (`https://user:pass@…`, `?key=`, `?access_token=`) are
+redacted from error messages, and a key that fetch would reject is reported
+without its value.
 
 ---
 

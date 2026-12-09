@@ -17,6 +17,7 @@ import type { InputPart, LevelSpec, Usage } from '../types.js';
 import {
   buildHeaders,
   errorFromResponse,
+  errorInSuccessBody,
   finiteNumber,
   invalidResponse,
   isRecord,
@@ -185,7 +186,9 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
         });
       }
       const answers = res.body['answers'];
-      if (!Array.isArray(answers)) throw missing('response has no `answers` array');
+      if (!Array.isArray(answers)) {
+        throw errorInSuccessBody(res, { provider: name, model }) ?? missing('response has no `answers` array');
+      }
 
       const ids = request.questions.map(([id]) => id);
       const matched = matchAnswers(ids, answers);

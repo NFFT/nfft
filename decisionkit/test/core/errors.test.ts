@@ -177,7 +177,7 @@ describe('codeForStatus', () => {
     [503, 'overloaded'],
     [529, 'overloaded'],
     [500, 'server'],
-    [501, 'server'],
+    [501, 'unsupported'],
     [502, 'server'],
     [599, 'server'],
     [405, 'invalid_request'],

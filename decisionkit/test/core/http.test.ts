@@ -287,6 +287,17 @@ describe('URL and header helpers', () => {
     expect(redactUrl('https://x/a?monkey=banana')).toBe('https://x/a?monkey=banana');
   });
 
+  it('redacts user:password and the other common credential parameters, also inside longer text', () => {
+    expect(redactUrl('https://svc:hunter2@gw.example/v1?access_token=t&api-key=k&x-goog-api-key=g&sig=s&tokens=5')).toBe(
+      'https://***@gw.example/v1?access_token=***&api-key=***&x-goog-api-key=***&sig=***&tokens=5',
+    );
+    expect(redactUrl('cannot be constructed from a URL that includes credentials: http://u:p@h/x?keyword=a')).toBe(
+      'cannot be constructed from a URL that includes credentials: http://***@h/x?keyword=a',
+    );
+    // An @ after the path is not user info.
+    expect(redactUrl('https://h/users/@me?q=a@b')).toBe('https://h/users/@me?q=a@b');
+  });
+
   it('joins base and path with exactly one slash', () => {
     expect(joinUrl('https://x/v1', 'decide')).toBe('https://x/v1/decide');
     expect(joinUrl('https://x/v1//', '//decide')).toBe('https://x/v1/decide');

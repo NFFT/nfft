@@ -15,6 +15,7 @@ import type { InputPart, Usage } from '../types.js';
 import {
   buildHeaders,
   errorFromResponse,
+  errorInSuccessBody,
   finiteNumber,
   inlineMediaWithMime,
   invalidRequest,
@@ -205,6 +206,10 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
         });
       }
 
+      if (!isRecord(raw['answers'])) {
+        const enveloped = errorInSuccessBody(res, { provider: name, model });
+        if (enveloped) throw enveloped;
+      }
       const wireAnswers = isRecord(raw['answers']) ? raw['answers'] : {};
       const answers: Record<string, ProviderAnswer> = {};
       for (const [id, question] of request.questions) {

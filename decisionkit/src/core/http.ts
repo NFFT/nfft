@@ -38,6 +38,7 @@ export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<Http
     headers['content-type'] ??= 'application/json';
     init.body = serializeJson(req.body, ctx);
   }
+  checkHeaderValues(headers, ctx);
   let response: Response;
   try {
     response = await ctx.fetch(req.url, init);
@@ -45,7 +46,8 @@ export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<Http
     if (isAbortError(error) || ctx.signal.aborted) throw error;
     throw new DecisionError({
       code: 'network',
-      message: `Request to ${redactUrl(req.url)} failed: ${describeFetchError(error)}`,
+      // The runtime's own message may quote the URL (with credentials) again.
+      message: redactUrl(`Request to ${req.url} failed: ${describeFetchError(error)}`),
       provider: ctx.provider,
       model: ctx.model,
       cause: error,
@@ -58,7 +60,7 @@ export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<Http
     if (isAbortError(error) || ctx.signal.aborted) throw error;
     throw new DecisionError({
       code: 'network',
-      message: `Reading response body failed: ${error instanceof Error ? error.message : String(error)}`,
+      message: redactUrl(`Reading response body failed: ${error instanceof Error ? error.message : String(error)}`),
       status: response.status,
       provider: ctx.provider,
       model: ctx.model,
@@ -177,15 +179,46 @@ export function httpError(
   });
 }
 
-function summarize(body: unknown): string {
+export function summarize(body: unknown): string {
   if (body === undefined) return '(empty body)';
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 }
 
-/** Removes credentials passed as query parameters (e.g. Google's `?key=`). */
-export function redactUrl(url: string): string {
-  return url.replace(/([?&](?:key|api_key|apikey|token)=)[^&]*/gi, '$1***');
+/**
+ * Removes credentials from URLs in a text: user:password before the host,
+ * and query parameters that carry a key or token (Google's `?key=`,
+ * `access_token=`, `api-key=`, signatures).
+ */
+export function redactUrl(text: string): string {
+  return text
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*@/gi, '$1***@')
+    .replace(/([?&;](?:(?:[\w.-]*[_.-])?(?:key|token)|apikey|accesstoken|sig|signature|secret|password|auth)=)[^&#\s]*/gi, '$1***');
+}
+
+/**
+ * `fetch` rejects a header value with a line break or a character outside
+ * Latin-1 (a pasted key with a newline, say) with a TypeError that quotes the
+ * value. That is a configuration mistake, not a network failure: reported
+ * without the value, and not retried.
+ */
+function checkHeaderValues(headers: Record<string, string>, ctx: HttpContext): void {
+  const Ctor = (globalThis as { Headers?: new (init: Record<string, string>) => unknown }).Headers;
+  if (!Ctor) return;
+  for (const [name, value] of Object.entries(headers)) {
+    try {
+      new Ctor({ [name]: value });
+    } catch {
+      throw new DecisionError({
+        code: 'configuration',
+        message:
+          `${ctx.provider}: the value of header "${name}" is not a valid HTTP header value (line breaks and characters ` +
+          `outside Latin-1 are not allowed); check the API key${name === 'authorization' || name.endsWith('key') ? '' : ' and the headers option'}`,
+        provider: ctx.provider,
+        model: ctx.model,
+      });
+    }
+  }
 }
 
 /**

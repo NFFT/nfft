@@ -1,6 +1,6 @@
-import { DecisionError } from '../core/errors.js';
+import { DecisionError, reclassify } from '../core/errors.js';
 import type { HttpResponse } from '../core/http.js';
-import { firstHeader, httpError, lowercaseHeaders, parseDurationMs, retryAfterFromHeaders } from '../core/http.js';
+import { firstHeader, httpError, lowercaseHeaders, parseDurationMs, retryAfterFromHeaders, summarize } from '../core/http.js';
 import type { MediaPart, Modality } from '../types.js';
 import type { BaseProviderOptions, KeySource, ProviderLimits } from './types.js';
 import { checkOptionKeys, keysOf, show, type OptionalFields } from '../core/options.js';
@@ -300,6 +300,32 @@ export function errorFromResponse(
     ...(retryAfterMs !== undefined && { retryAfterMs }),
     ...(requestId !== undefined && { requestId }),
     ...(isQuotaError(res.status, parsed, retryAfterMs) && { code: 'quota_exceeded' as const }),
+  });
+}
+
+/**
+ * A 2xx body that carries an error object instead of answers: some gateways
+ * (OpenRouter, for one) report upstream and billing failures this way. An
+ * `error.code` that is an HTTP status (400-599) classifies it like that
+ * response; otherwise it is a retryable `invalid_response`. Either way the
+ * provider's own message is kept. Undefined when the body has no such error.
+ */
+export function errorInSuccessBody(
+  res: HttpResponse,
+  ctx: { provider: string; model: string; requestIdHeaders?: readonly string[] },
+): DecisionError | undefined {
+  const body = res.body;
+  if (!isRecord(body)) return undefined;
+  const envelope = body['error'];
+  if (!isRecord(envelope) && !(typeof envelope === 'string' && envelope !== '')) return undefined;
+  const code = isRecord(envelope) ? envelope['code'] : undefined;
+  const status = typeof code === 'number' && Number.isInteger(code) && code >= 400 && code <= 599 ? code : undefined;
+  const parsed = parseErrorBody(body);
+  const error = errorFromResponse(status === undefined ? res : { ...res, status }, ctx);
+  return reclassify(error, {
+    message: `${ctx.provider} responded ${res.status} with an error${status === undefined ? '' : ` (code ${status})`}: ${parsed.message ?? summarize(body)}`,
+    status: res.status,
+    ...(status === undefined && { code: 'invalid_response' as const, retryable: true }),
   });
 }
 

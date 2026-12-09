@@ -18,13 +18,14 @@
  * schema, OpenRouter SDK) and docs/protocols/local.md (each server's own
  * repo/docs).
  */
-import { DecisionError, reclassify } from '../core/errors.js';
+import { DecisionError } from '../core/errors.js';
 import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { HttpResponse } from '../core/http.js';
 import type { InputPart, MediaPart, Modality, Usage } from '../types.js';
 import {
   buildHeaders,
   errorFromResponse,
+  errorInSuccessBody,
   finiteNumber,
   inlineMedia,
   inlineMediaWithMime,
@@ -539,14 +540,12 @@ function unsupported(ctx: { provider: string; model: string }, message: string):
 // ---------------------------------------------------------------------------
 
 /**
- * Normalizes non-2xx responses. Beyond the shared mapping: 501 means the
- * server cannot serve this request at all (llama.cpp/vLLM "not a decision
- * model" or no vision; Ollaya `UNSUPPORTED_MODEL`), so it is `unsupported`
- * and not retried. Ollaya's 503 `QUEUE_FULL` stays `overloaded`.
+ * Normalizes non-2xx responses with the shared mapping, where 501 is
+ * `unsupported` and not retried (llama.cpp/vLLM "not a decision model" or no
+ * vision; Ollaya `UNSUPPORTED_MODEL`). Ollaya's 503 `QUEUE_FULL` stays `overloaded`.
  */
 function toError(res: HttpResponse, provider: string, model: string, requestIdHeaders: readonly string[]): DecisionError {
-  const err = errorFromResponse(res, { provider, model, requestIdHeaders });
-  return res.status === 501 ? reclassify(err, { code: 'unsupported' }) : err;
+  return errorFromResponse(res, { provider, model, requestIdHeaders });
 }
 
 interface ParseCtx {
@@ -578,7 +577,9 @@ function parseResponse(
       retryable: isTransientBody(body),
     });
   }
-  if (!isRecord(body['answers'])) throw missing('response has no `answers` object.');
+  if (!isRecord(body['answers'])) {
+    throw errorInSuccessBody(res, ctx) ?? missing('response has no `answers` object.');
+  }
   const wireAnswers = body['answers'];
   const answers: Record<string, ProviderAnswer> = {};
 
