@@ -5,7 +5,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionError } from '../../src/core/errors.js';
-import { createSystemOneProvider } from '../../src/providers/systemone.js';
+import { SYSTEM_ONE_PRESETS, createSystemOneProvider } from '../../src/providers/systemone.js';
+import { PROVIDER_TYPES } from '../../src/providers/index.js';
 import type { SystemOneProviderOptions, SystemOnePreset } from '../../src/providers/systemone.js';
 import type { PreparedRequest, ProviderCallContext } from '../../src/providers/types.js';
 import { fakeFetch } from '../helpers/fetch.js';
@@ -333,5 +334,19 @@ describe('system one wire: errors', () => {
       message: 's1 responded 501: model "laya:xl" cannot answer decisions',
     });
     expect(error.body).toEqual(body);
+  });
+});
+
+describe('shared preset tables cannot be changed by one caller for all', () => {
+  it('presets and the provider type list are frozen; a provider still owns mutable limits', () => {
+    expect(Object.isFrozen(SYSTEM_ONE_PRESETS)).toBe(true);
+    expect(Object.isFrozen(SYSTEM_ONE_PRESETS.ollama)).toBe(true);
+    expect(Object.isFrozen(SYSTEM_ONE_PRESETS.ollama.limits)).toBe(true);
+    expect(Object.isFrozen(PROVIDER_TYPES)).toBe(true);
+    expect(() => {
+      (SYSTEM_ONE_PRESETS.ollama as { path: string }).path = '/evil';
+    }).toThrow(TypeError);
+    const limits = createSystemOneProvider('s1', { preset: 'ollama' }).limits(MODEL);
+    expect(Object.isFrozen(limits)).toBe(false);
   });
 });

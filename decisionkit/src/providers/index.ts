@@ -21,12 +21,12 @@ export type ProviderConfig =
 
 export type ProviderType = ProviderConfig['type'];
 
-export const PROVIDER_TYPES: readonly ProviderType[] = [
+export const PROVIDER_TYPES: readonly ProviderType[] = Object.freeze([
   'openai',
   'gemini',
   'systemone',
   ...(Object.keys(SYSTEM_ONE_PRESETS) as SystemOnePreset[]),
-];
+]);
 
 export function isDecisionProvider(value: unknown): value is DecisionProvider {
   return (

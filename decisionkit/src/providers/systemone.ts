@@ -118,7 +118,7 @@ const PNG_JPEG = ['image/png', 'image/jpeg'] as const;
  */
 export const SYSTEM_ONE_PRESETS: Readonly<
   Record<'jev' | 'openrouter' | 'ollama' | 'ollaya' | 'llamacpp' | 'lmstudio' | 'vllm' | 'sglang' | 'perplexity', SystemOnePresetConfig>
-> = {
+> = deepFreeze({
   /**
    * Hosted TypeSafe Jev. 1–32 questions (docs), choice ≤255, score 2–10;
    * images PNG/JPEG only, inline only, behind the Danger-Zone header.
@@ -254,7 +254,7 @@ export const SYSTEM_ONE_PRESETS: Readonly<
     requestIdHeaders: ['x-request-id'],
     limits: { maxQuestions: 32, maxChoiceOptions: 255, maxScoreLevels: 10 },
   },
-};
+});
 
 export type SystemOnePreset = keyof typeof SYSTEM_ONE_PRESETS;
 
@@ -665,4 +665,13 @@ function parseUsage(raw: unknown): Usage | undefined {
     ...(outputTokens !== undefined && { outputTokens }),
     ...(inputTokens !== undefined && outputTokens !== undefined && { totalTokens: inputTokens + outputTokens }),
   };
+}
+
+/** Presets are shared by every client: frozen, so a caller cannot change them for all. */
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const v of Object.values(value)) deepFreeze(v);
+    Object.freeze(value);
+  }
+  return value;
 }
