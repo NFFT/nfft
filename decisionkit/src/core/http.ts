@@ -215,8 +215,13 @@ export function joinUrl(base: string, path: string): string {
  * option, which must reach gateways that map `/v1/v1/...` deliberately.
  */
 export function appendPath(base: string, path: string): string {
-  const [root, suffix] = splitQuery(base);
-  return `${root.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}${suffix}`;
+  const [root, baseQuery] = splitQuery(base);
+  const [pathRoot, pathQuery] = splitQuery(path);
+  // Both may carry a query (`?api-version=…` on the base, `?tenant=7` in the
+  // path): merge them into one, the path's parameters first.
+  const queries = [pathQuery, baseQuery].map((q) => q.replace(/#.*$/s, '').replace(/^\?/, '')).filter(Boolean);
+  const query = queries.length ? `?${queries.join('&')}` : '';
+  return `${root.replace(/\/+$/, '')}/${pathRoot.replace(/^\/+/, '')}${query}`;
 }
 
 /**
@@ -239,6 +244,12 @@ export function describeFetchError(error: unknown): string {
   const parts: string[] = [];
   let cause = error instanceof Error ? error.cause : undefined;
   for (let depth = 0; cause !== undefined && cause !== null && depth < 4; depth++) {
+    if (typeof cause !== 'object' && typeof cause !== 'function') {
+      // A primitive cause (`{ cause: 'getaddrinfo ENOTFOUND …' }`) is the text itself.
+      const text = String(cause);
+      if (text && !message.includes(text) && !parts.includes(text)) parts.push(text);
+      break;
+    }
     const c = cause as { code?: unknown; message?: unknown; cause?: unknown };
     const text = typeof c.message === 'string' && c.message ? c.message : typeof c.code === 'string' ? c.code : undefined;
     if (text && !message.includes(text) && !parts.includes(text)) parts.push(text);

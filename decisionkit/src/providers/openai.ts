@@ -425,9 +425,10 @@ function decodeScore(
 ): ProviderAnswer {
   const probabilities: number[] = new Array<number>(levels.length).fill(0);
   const seen = new Set<number>();
-  // Whether every entry sits at the index its `value` names. A server that
-  // numbers levels differently (1-based) is re-indexed by label, and then its
-  // own `score` is on that other scale: drop it and let finalize compute one.
+  // Whether every entry that has a `value` sits at the index it names. A
+  // server that numbers levels differently (1-based) is re-indexed by label,
+  // and then its own `score` is on that other scale: drop it and let finalize
+  // compute one. Entries with only a label say nothing about the scale.
   let valuesAreIndices = true;
   for (const entry of probabilityEntries(raw, fail)) {
     const value = entry['value'];
@@ -444,7 +445,7 @@ function decodeScore(
     if (index === undefined) throw fail(`score entry matches no level (value ${String(value)}, label ${String(label)})`);
     if (seen.has(index)) throw fail(`duplicate probability for level ${index}`);
     seen.add(index);
-    if (value !== index) valuesAreIndices = false;
+    if (value !== undefined && value !== index) valuesAreIndices = false;
     probabilities[index] = entry.probability;
   }
   const answer: ProviderAnswer = { type: 'score', probabilities };

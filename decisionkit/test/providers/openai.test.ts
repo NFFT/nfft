@@ -382,6 +382,33 @@ describe('createOpenAIProvider', () => {
       expect(res.answers['urgency']).toMatchObject({ score: 1.25 });
     });
 
+    it('entries with only a label do not discard the score of a 0-based server', async () => {
+      const fetch = fakeFetch({
+        json: {
+          model: MODEL,
+          answers: [
+            { type: 'predicate', name: null, probability: 0.9 },
+            { type: 'refusal', name: null },
+            { type: 'refusal', name: null },
+            {
+              type: 'score',
+              name: null,
+              score: 1.5,
+              probabilities: [
+                { label: 'low', probability: 0.25 },
+                { value: 1, label: 'medium', probability: 0 },
+                { label: 'high', probability: 0.75 },
+              ],
+            },
+            { type: 'refusal', name: null },
+          ],
+          usage: {},
+        },
+      });
+      const res = await createOpenAIProvider('oa', { apiKey: 'k' }).decide(request, ctxFor(fetch));
+      expect(res.answers['urgency']).toMatchObject({ probabilities: [0.25, 0, 0.75], score: 1.5 });
+    });
+
     it('falls back to matching by name when the answer count differs', async () => {
       const fetch = fakeFetch({
         json: {

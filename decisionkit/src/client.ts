@@ -234,7 +234,12 @@ export class DecisionClient<Refusals extends boolean = false> {
   private active: RouteRef;
   private readonly disabled = new Set<string>();
   /** Calls waiting to hedge while every later target is disabled; woken by enable(). */
-  private readonly onEnable = new Set<() => void>();
+  /**
+   * Calls waiting for a later target to become usable (every later one was
+   * disabled). Woken by enable() and by provider changes, which can make a
+   * route entry resolve to an enabled target; a spurious wake just re-checks.
+   */
+  private readonly onTargetsChanged = new Set<() => void>();
   private readonly circuits = new Map<string, CircuitBreaker>();
   private readonly hooks: DecisionHooks[] = [];
   private settings: DecisionClientSettings;
@@ -415,6 +420,8 @@ export class DecisionClient<Refusals extends boolean = false> {
   addProvider(name: string, provider: ProviderConfig | DecisionProvider): this {
     if (this.providers.has(name)) throw configError(`provider "${name}" already exists; use updateProvider`);
     this.installProvider(name, provider);
+    // A call whose route still names this provider (removed, then re-added) can use it now.
+    this.wakeWaiters();
     return this;
   }
 
@@ -449,6 +456,8 @@ export class DecisionClient<Refusals extends boolean = false> {
       throw error;
     }
     this.resetCircuitsOf(name);
+    // A new default model can move a route entry off a disabled target.
+    this.wakeWaiters();
     return this;
   }
 
@@ -497,7 +506,7 @@ export class DecisionClient<Refusals extends boolean = false> {
   enable(providerOrTarget: string): this {
     const name = normalizeDisableName(providerOrTarget);
     if (!this.disabled.has(name)) this.checkDisableName(name);
-    if (this.disabled.delete(name)) for (const wake of [...this.onEnable]) wake();
+    if (this.disabled.delete(name)) this.wakeWaiters();
     return this;
   }
 
@@ -667,6 +676,10 @@ export class DecisionClient<Refusals extends boolean = false> {
   // -------------------------------------------------------------------------
   // Internals: configuration
   // -------------------------------------------------------------------------
+
+  private wakeWaiters(): void {
+    for (const wake of [...this.onTargetsChanged]) wake();
+  }
 
   private installProvider(name: string, provider: ProviderConfig | DecisionProvider): void {
     if (!name || name.includes('/') || name.trim() !== name) {
@@ -958,12 +971,12 @@ export class DecisionClient<Refusals extends boolean = false> {
           );
         } else if (mayHedge) {
           // Every later target is disabled: one enabled mid-call (it was not
-          // reached yet) is hedged to like any other, so wait for enable() too.
+          // reached yet) is hedged to like any other, so wait for that too.
           contenders.push(
             new Promise<Settled>((resolve) => {
               const wake = (): void => resolve({ kind: 'enabled' });
-              this.onEnable.add(wake);
-              cancelHedgeTimer = () => this.onEnable.delete(wake);
+              this.onTargetsChanged.add(wake);
+              cancelHedgeTimer = () => this.onTargetsChanged.delete(wake);
             }),
           );
         }
@@ -1016,8 +1029,9 @@ export class DecisionClient<Refusals extends boolean = false> {
             const later = others.find((i) => i > index);
             const launchNow = !terminal && later === undefined && next !== undefined && running.size < maxParallel;
             const toIndex = later ?? (launchNow ? undefined : others[0]);
-            const to = toIndex !== undefined ? targets[toIndex] : launchNow ? next : undefined;
-            this.notify(call, 'onEscalate', { requestId, from: info(result), ...(to && { to: this.info(to) }) });
+            // A running target is named as it was launched (a provider update may have re-resolved it since).
+            const to = toIndex !== undefined ? launched.get(toIndex) : launchNow && next ? this.info(next) : undefined;
+            this.notify(call, 'onEscalate', { requestId, from: info(result), ...(to && { to }) });
             escalations.set(index, { result, attempt: outcome.attempt, durationMs: outcome.durationMs });
             if (launchNow) launch();
             continue;

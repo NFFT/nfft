@@ -69,12 +69,14 @@ timer. Rules that keep the two modes consistent:
 - `attempts` is the audit trail: every provider round-trip exactly once, with
   its attempt number and chunk; skips have `attempt: 0, skipped: true`. A
   target's label and model are fixed when it is launched, so events and
-  cancelled attempts name the target that ran even if `updateProvider` or
+  cancelled attempts and `onEscalate.to` name the target that ran even if `updateProvider` or
   `removeProvider` changes the route entry meanwhile.
 - The hedge timer runs while an enabled later target exists. While every
-  later target is disabled the call waits on `enable()` instead (no timer,
-  so `afterMs: 0` cannot spin); a target enabled mid-call is hedged to at
-  the usual time, counted from the last launch.
+  later target is disabled the call waits instead (no timer, so
+  `afterMs: 0` cannot spin) and is woken by `enable()`, `addProvider()` and
+  `updateProvider()`, the changes that can make a route entry usable again;
+  a target usable again mid-call is hedged to at the usual time, counted from
+  the last launch. A wake that changed nothing just re-checks.
 
 ## Circuit breakers
 
