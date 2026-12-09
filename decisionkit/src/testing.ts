@@ -12,7 +12,7 @@
  */
 import { DecisionError, ERROR_CODES, type DecisionErrorCode } from './core/errors.js';
 import { checkOptionKeys, keysOf, show, suggest, type OptionalFields } from './core/options.js';
-import { abortReason, type Clock } from './core/runtime.js';
+import { abortReason, systemClock, type Clock } from './core/runtime.js';
 import { checkOptionKinds, checkOptionValues, mergeLimits } from './providers/shared.js';
 import { prepareRequest } from './questions.js';
 import type { QuestionSet } from './types.js';
@@ -237,7 +237,7 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
     limits: () => limits,
     async decide(request, ctx) {
       calls.push({ request, model: ctx.model, attempt: ctx.attempt });
-      if (options.latencyMs) await (ctx.sleep ? ctx.sleep(options.latencyMs, ctx.signal) : delay(options.latencyMs, ctx.signal));
+      if (options.latencyMs) await (ctx.sleep ? ctx.sleep(options.latencyMs, ctx.signal) : systemClock.sleep(options.latencyMs, ctx.signal));
       if (ctx.signal.aborted) throw abortReason(ctx.signal);
       const failure = queue.shift();
       if (failure !== undefined) {
@@ -273,21 +273,6 @@ function checkFailures(where: string, failures: readonly unknown[]): MockFailure
 
 function isResponse(value: unknown): value is ProviderResponse {
   return typeof value === 'object' && value !== null && 'answers' in value && 'raw' in value;
-}
-
-function delay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(abortReason(signal));
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(abortReason(signal));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 // ---------------------------------------------------------------------------

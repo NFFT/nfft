@@ -100,11 +100,48 @@ describe('systemClock', () => {
       expect(() => cancel()).not.toThrow();
     });
 
-    it('clamps delays beyond the 32-bit timer range instead of firing early', async () => {
+    // setTimeout fires after 1 ms past its 32-bit range (about 24.8 days); a
+    // clamp would still fire early. A long timeoutMs must hold for its full length.
+    const MAX = 2 ** 31 - 1;
+    it('a delay beyond the 32-bit timer range fires at its full length, not before', async () => {
       const fired = vi.fn();
-      systemClock.setTimer(fired, 2 ** 40);
+      systemClock.setTimer(fired, 2.5 * MAX);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(fired).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2 * MAX);
+      expect(fired).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0.5 * MAX - 60_001);
+      expect(fired).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fired).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('cancelling a long timer after its first stretch still cancels it', async () => {
+      const fired = vi.fn();
+      const cancel = systemClock.setTimer(fired, 3 * MAX);
+      await vi.advanceTimersByTimeAsync(MAX + 5);
+      cancel();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(3 * MAX);
+      expect(fired).not.toHaveBeenCalled();
+    });
+
+    it('a long sleep resolves at its full length and aborts in any stretch', async () => {
+      const done = track(systemClock.sleep(2 * MAX + 10));
+      await vi.advanceTimersByTimeAsync(2 * MAX);
+      expect(done.status).toBe('pending');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(done.status).toBe('resolved');
+
+      const controller = new AbortController();
+      const aborted = track(systemClock.sleep(3 * MAX, controller.signal));
+      await vi.advanceTimersByTimeAsync(MAX + 1);
+      controller.abort(new Error('stop'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(aborted.status).toBe('rejected');
+      expect(vi.getTimerCount()).toBe(0);
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
     });
   });
 });

@@ -15,12 +15,29 @@ export interface Clock {
   /**
    * Schedules `fn` after `ms` (attempt timeouts, the call deadline); returns
    * a cancel function. `ms` may be `Infinity` (no budget): such a timer must
-   * never fire. A plain `setTimeout(fn, Infinity)` fires after 1 ms.
+   * never fire, and a finite one must not fire early (a plain `setTimeout`
+   * fires after 1 ms for `Infinity` or anything past about 24.8 days).
    */
   setTimer(fn: () => void, ms: number): () => void;
 }
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * `setTimeout` for any finite delay: one longer than its 32-bit range (about
+ * 24.8 days, beyond which it would fire after 1 ms) is covered by a chain of
+ * timers. Returns a cancel function.
+ */
+function schedule(fn: () => void, ms: number, unref: boolean): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  const arm = (remaining: number): void => {
+    const step = Math.min(MAX_TIMER_MS, remaining);
+    timer = setTimeout(() => (remaining > step ? arm(remaining - step) : fn()), step);
+    if (unref) (timer as { unref?: () => void }).unref?.();
+  };
+  arm(Math.max(0, ms));
+  return () => clearTimeout(timer);
+}
 
 export const systemClock: Clock = {
   now: () => Date.now(),
@@ -31,23 +48,24 @@ export const systemClock: Clock = {
         return;
       }
       const onAbort = (): void => {
-        clearTimeout(timer);
+        cancel();
         reject(abortReason(signal!));
       };
-      const timer = setTimeout(() => {
-        signal?.removeEventListener('abort', onAbort);
-        resolve();
-      }, Math.min(MAX_TIMER_MS, Math.max(0, ms)));
+      const cancel = schedule(
+        () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        ms,
+        false,
+      );
       signal?.addEventListener('abort', onAbort, { once: true });
     }),
   setTimer: (fn, ms) => {
-    // No timer for an infinite budget; clamp to setTimeout's 32-bit range
-    // (larger values would fire after 1 ms).
+    // No timer for an infinite budget.
     if (ms === Infinity) return () => {};
-    const timer = setTimeout(fn, Math.min(MAX_TIMER_MS, Math.max(0, ms)));
     // Do not keep a Node process alive just for a request timeout.
-    (timer as { unref?: () => void }).unref?.();
-    return () => clearTimeout(timer);
+    return schedule(fn, ms, true);
   },
 };
 
