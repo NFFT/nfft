@@ -139,7 +139,10 @@ Option values and level labels must be unique within their question.
   `level` the most probable level, `label` its label. To map onto your own
   scale (e.g. 1–5), use `level + 1` or `score + 1`.
 - `multi` has no native wire type anywhere; the library asks one yes/no
-  question per option and assembles the result. `selected` holds the options
+  question per option (asked as `'topics[0]'`, `'topics[1]'`, …, with the
+  instructions from the exported `multiOptionInstructions(instructions,
+  option)`; on the wire the ids may be rewritten again, e.g. `topics_0` for
+  System One servers) and assembles the result. `selected` holds the options
   whose probability is at least `threshold` (default 0.5), sorted by
   probability; `probabilities` has every option. A multi answer has no single
   `confidence`.
@@ -230,7 +233,8 @@ the configured key entirely, e.g. for a gateway with its own auth.
 `gemini` and `openai` follow their official SDKs: the environment key is sent
 to whatever `baseUrl` you configure. When pointing them at a gateway or a
 local server, pass `apiKey` explicitly (or `compat: 'vllm'` for local
-OpenAI-style servers, which never reads `OPENAI_API_KEY`).
+OpenAI-style servers, which does not read `OPENAI_API_KEY` unless you set
+`requireApiKey: true`).
 
 **Which API do local servers speak?** (The request and response shapes of each
 protocol, with examples, are in [docs/protocols](docs/protocols/), shipped
@@ -241,7 +245,8 @@ local presets share one implementation. vLLM and LM Studio *additionally*
 serve OpenAI's `/v1/decisions` shape; use `type: 'openai'` with
 `baseUrl: 'http://localhost:8000/v1', compat: 'vllm'` if you prefer it
 (`compat: 'vllm'` sends JSON parts as text, allows at most 64 text-only
-questions, omits OpenAI-only fields, does not read `OPENAI_API_KEY` and has
+questions, omits OpenAI-only fields, does not read `OPENAI_API_KEY` (unless
+`requireApiKey: true`) and has
 no default model: name the served model in `defaultModel` or the route).
 
 Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
@@ -356,6 +361,18 @@ or `updateProvider()` (say, a rotated key), calls still in flight from before
 do not count against the fresh circuit. A changed `circuitBreaker` policy
 (`configure()`) applies at once, to existing circuits too.
 
+**Deadlines with fallbacks.** `timeoutMs` covers the whole call, and a
+target spends up to `attemptTimeoutMs` per attempt, retries included. So a
+primary that hangs uses up `(maxRetries + 1) × attemptTimeoutMs` plus backoff
+before the next target is tried: with the defaults (15 s, 2 retries) a call
+budget under 45 s may never reach a fallback. When you set a short
+`timeoutMs`, set `attemptTimeoutMs` (and perhaps `retry.maxRetries`) to match;
+the timeout error names the targets it never reached:
+
+```ts
+await decisions.decide(request, { timeoutMs: 2000, attemptTimeoutMs: 500, retry: { maxRetries: 1 } });
+```
+
 A provider that ignores its abort signal cannot stall a call: every attempt is
 raced against its timeout. A timeout raised by your own `fetch` (for example
 `AbortSignal.timeout()`) counts as a retryable `timeout`, not as a caller abort.
@@ -455,6 +472,9 @@ same target).
 
 A typical pattern is a feature flag or admin endpoint that calls `setRoute` /
 `useRoute` from a config service, and a health probe that reads `status()`.
+`status()` reports what calls have seen (circuits, failure counts), not the
+configuration: a provider without a key looks healthy until a call fails
+with `authentication` (which does count against its circuit).
 
 ---
 
@@ -482,7 +502,8 @@ Every failure is a `DecisionError` with a stable `code`:
 
 OpenAI's `x-should-retry` response header, when present, overrides the
 table's retry decision for that response (not the circuit breaker's: a 503
-still counts as a failure of the target). A 2xx body that carries an error
+still counts as a failure of the target, and a 400 it marks retryable is
+retried but still does not count). A 2xx body that carries an error
 object instead of answers (some gateways report billing and upstream
 failures this way) is classified by its `error.code` when that is an HTTP
 status (`{ error: { code: 402 } }` → `quota_exceeded`), keeping the
@@ -550,8 +571,10 @@ const off = decisions.on({
 
 Hooks run synchronously; an async hook is not awaited. Their exceptions and
 rejections are swallowed (see `onHookError` below). Every result also
-carries `attempts`, `durationMs`, `usage` (summed across chunks; a count
-is left out unless every chunk reported it), provider `requestIds`,
+carries `attempts`, `durationMs`, `usage` (`{ inputTokens?, outputTokens?,
+totalTokens? }`, summed across chunks; a count is left out unless every chunk
+reported it, and `totalTokens` is input + output when the provider reports
+those but no total), provider `requestIds`,
 `warnings` (lossy conversions, chunks answered by different models) and the
 `raw` response bodies,
 plus `targetIndex` (0 = primary answered), `escalated`, `hedged` and the
@@ -605,8 +628,9 @@ mocks that answer instantly, a hedge is never started.
 `new ManualClock(false)` moves time only when the test calls
 `await clock.advance(ms)`, for testing attempt timeouts, deadlines, hedging
 and circuit cooldowns step by step. Your own `Clock` needs `now()`,
-`sleep(ms, signal)` and `setTimer(fn, ms)` returning a cancel function; the
-client passes `Infinity` for "no limit", so such a timer should never fire.
+`sleep(ms, signal)` and `setTimer(fn, ms)` returning a cancel function (the
+client sets no timer for an infinite budget; should one get `Infinity`, it
+must never fire).
 
 Prefer `respondWith` to script answers: it is keyed like your questions, so a
 misspelled question id or option value is a compile error (and throws at
@@ -651,8 +675,13 @@ refusal handling. A `respond` function may instead return a full
 verbatim, e.g. to test missing or malformed answers. `mock.fail('timeout')`
 queues more failures (codes or `DecisionError`s) while a test runs.
 
-You can also inject `fetch` (any WHATWG-compatible implementation), a `clock`
-and a `random` source into the client for fully deterministic tests.
+A mock's targets are labelled `<name>/mock-model` unless you give it a
+`defaultModel`. You can also inject `fetch` (any WHATWG-compatible
+implementation; the client calls it as `fetch(url: string, init: RequestInit)`,
+the `FetchLike` type), a `clock` and a `random` source into the client for
+fully deterministic tests. Retry backoff is jittered with `random`, so a test
+that asserts on times (with `ManualClock`) should pass `random: () => 0.5` or
+`retry: { jitter: 'none' }`.
 
 ---
 

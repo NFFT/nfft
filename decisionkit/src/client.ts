@@ -845,9 +845,19 @@ export class DecisionClient<Refusals extends boolean = false> {
       if (options.signal?.aborted) {
         stopped = new DecisionError({ code: 'aborted', message: 'The decision request was aborted', cause: options.signal.reason });
       } else if (deadline.signal.aborted) {
-        stopped = new DecisionError({ code: 'timeout', message: `decide() exceeded its ${timeoutMs} ms budget`, retryable: false });
+        stopped = new DecisionError({ code: 'timeout', message: `decide() exceeded its ${timeoutMs} ms budget${untriedHint()}`, retryable: false });
       }
       return stopped;
+    };
+    // A deadline spent on the first targets (a hung primary retried at a long
+    // attempt timeout) leaves no time for the fallbacks: say which were never reached.
+    const untriedHint = (): string => {
+      if (nextIndex >= targets.length) return '';
+      const labels = targets.slice(nextIndex).map((t) => this.info(t).label);
+      return (
+        ` before trying ${labels.join(', ')}` +
+        ' (a target may use up to attemptTimeoutMs per attempt, retries included; lower attemptTimeoutMs or retry.maxRetries to leave time for fallbacks)'
+      );
     };
     // Attempts currently waiting on a provider, so cancelled ones still show up in `attempts`.
     const inflight = new Map<AttemptRecord, number>();

@@ -18,7 +18,7 @@
  * schema, OpenRouter SDK) and docs/protocols/local.md (each server's own
  * repo/docs).
  */
-import { DecisionError } from '../core/errors.js';
+import { DecisionError, reclassify } from '../core/errors.js';
 import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { HttpResponse } from '../core/http.js';
 import type { InputPart, MediaPart, Modality, Usage } from '../types.js';
@@ -551,10 +551,16 @@ function unsupported(ctx: { provider: string; model: string }, message: string):
 /**
  * Normalizes non-2xx responses with the shared mapping, where 501 is
  * `unsupported` and not retried (llama.cpp/vLLM "not a decision model" or no
- * vision; Ollaya `UNSUPPORTED_MODEL`). Ollaya's 503 `QUEUE_FULL` stays `overloaded`.
+ * vision; Ollaya `UNSUPPORTED_MODEL`). Ollama reports the same "not a
+ * decision model" case as a 400, which is classified `unsupported` as well.
+ * Ollaya's 503 `QUEUE_FULL` stays `overloaded`.
  */
 function toError(res: HttpResponse, provider: string, model: string, requestIdHeaders: readonly string[]): DecisionError {
-  return errorFromResponse(res, { provider, model, requestIdHeaders });
+  const error = errorFromResponse(res, { provider, model, requestIdHeaders });
+  if (res.status === 400 && /requires a (?:local )?decision model/i.test(error.message)) {
+    return reclassify(error, { code: 'unsupported', retryable: false });
+  }
+  return error;
 }
 
 interface ParseCtx {

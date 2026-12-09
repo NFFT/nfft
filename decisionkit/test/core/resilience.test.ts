@@ -257,8 +257,8 @@ describe('countsAgainstCircuit', () => {
     },
   );
 
-  it('follows an explicit retryable override', () => {
-    expect(countsAgainstCircuit(err('invalid_request', { retryable: true }))).toBe(true);
+  it('ignores a retryable override: the code decides (a retried bad request is still a bad request)', () => {
+    expect(countsAgainstCircuit(err('invalid_request', { retryable: true }))).toBe(false);
   });
 });
 

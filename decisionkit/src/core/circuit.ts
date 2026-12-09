@@ -153,12 +153,11 @@ export class CircuitBreaker {
   }
 }
 
-// The class of the code counts, not only the error's own retryable flag: an
-// override such as OpenAI's `x-should-retry: false` on a 503 changes whether
-// that response is retried, not whether the target is healthy.
+// The class of the code counts, not the error's own retryable flag: an
+// override such as OpenAI's `x-should-retry` (false on a 503, true on a 400)
+// changes whether that response is retried, not whether the target is healthy.
 export function countsAgainstCircuit(error: DecisionError): boolean {
   return (
-    error.retryable ||
     RETRYABLE_CODES.has(error.code) ||
     error.code === 'authentication' ||
     error.code === 'permission' ||

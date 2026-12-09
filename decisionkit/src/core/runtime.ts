@@ -14,8 +14,8 @@ export interface Clock {
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
   /**
    * Schedules `fn` after `ms` (attempt timeouts, the call deadline); returns
-   * a cancel function. `ms` may be `Infinity` (no budget): such a timer must
-   * never fire, and a finite one must not fire early (a plain `setTimeout`
+   * a cancel function. The client sets no timer for an infinite budget, but
+   * should `ms` be `Infinity` such a timer must never fire, and a finite one must not fire early (a plain `setTimeout`
    * fires after 1 ms for `Infinity` or anything past about 24.8 days).
    */
   setTimer(fn: () => void, ms: number): () => void;

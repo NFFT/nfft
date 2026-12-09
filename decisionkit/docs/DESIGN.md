@@ -97,8 +97,10 @@ whole cooldown, and a stale request could re-open a circuit around a probe.
 Codes, not classes, carry meaning (`src/core/errors.ts`). `retryable` decides
 same-target retries; `fallbackOn` decides moving on; `countsAgainstCircuit`
 decides breaker accounting. Deterministic problems (schema mismatch, invalid
-request, configuration) are never retried on the same target; a response that
+request, configuration) are not retried on the same target (unless the
+provider says otherwise: OpenAI's `x-should-retry: true`); a response that
 lacks answers (or the answers object) is, since that is usually transient.
+The circuit counts by code, never by that flag.
 
 ## Configuration philosophy
 
