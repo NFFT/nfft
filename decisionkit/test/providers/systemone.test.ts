@@ -63,9 +63,9 @@ describe('System One request body', () => {
       model: 'jev-latest',
       state: 'Charged twice',
       questions: {
-        q0: { type: 'noul', instructions: 'Is this about billing?' },
+        is_billing: { type: 'noul', instructions: 'Is this about billing?' },
         dup: { type: 'noul', instructions: 'Duplicate charge?', criteria: { true: 'charged twice', false: 'not' } },
-        q1: { type: 'choice', instructions: 'Tone?', criteria: { calm: null, angry: 'hostile' } },
+        tone_1: { type: 'choice', instructions: 'Tone?', criteria: { calm: null, angry: 'hostile' } },
         urgency: { type: 'score', instructions: 'How urgent?', criteria: ['low', 'high: today'] },
       },
     });
@@ -77,9 +77,9 @@ describe('System One request body', () => {
       json: {
         model: 'jev-1.14.0',
         answers: {
-          q0: { type: 'noul', noul: 0.98 },
+          is_billing: { type: 'noul', noul: 0.98 },
           dup: { type: 'noul', noul: 0.4 },
-          q1: { type: 'choice', choice: 'angry', confidence: 0.9, probabilities: { calm: 0.05, angry: 0.95 } },
+          tone_1: { type: 'choice', choice: 'angry', confidence: 0.9, probabilities: { calm: 0.05, angry: 0.95 } },
           urgency: { type: 'score', score: 0.8, confidence: 0.6, probabilities: { '0': 0.2, '1': 0.8 } },
         },
         usage: { input_tokens: 120, output_tokens: 12 },

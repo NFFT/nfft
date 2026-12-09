@@ -460,25 +460,33 @@ describe('response helpers', () => {
 });
 
 describe('wireIds', () => {
-  it('keeps safe ids verbatim and maps unsafe ones to unused q<n> ids, both ways', () => {
-    const ids = ['q0', 'is.billing?', 'q2', 'tone/1', 'ok_id-1', 'x'.repeat(65), 'y'.repeat(64)];
+  it('keeps safe ids verbatim and sanitises unsafe ones readably, both ways', () => {
+    const ids = ['q0', 'is.billing?', 'is_billing', 'tone/1', 'topics[0]', 'ok_id-1', 'x'.repeat(65), 'y'.repeat(64), '??', '¿qué?'];
     const { toWire, fromWire } = wireIds(ids);
     expect([...toWire]).toEqual([
       ['q0', 'q0'],
-      ['is.billing?', 'q1'],
-      ['q2', 'q2'],
-      ['tone/1', 'q3'],
+      ['is.billing?', 'is_billing_2'], // the safe 'is_billing' later in the list keeps its id
+      ['is_billing', 'is_billing'],
+      ['tone/1', 'tone_1'],
+      ['topics[0]', 'topics_0'],
       ['ok_id-1', 'ok_id-1'],
-      ['x'.repeat(65), 'q4'],
+      ['x'.repeat(65), 'x'.repeat(56)],
       ['y'.repeat(64), 'y'.repeat(64)],
+      ['??', 'q1'], // nothing readable left: q<n>, skipping the taken q0
+      ['¿qué?', 'qu'],
     ]);
-    for (const [id, wire] of toWire) expect(fromWire.get(wire)).toBe(id);
+    for (const [id, wire] of toWire) {
+      expect(fromWire.get(wire)).toBe(id);
+      expect(wire).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    }
     expect(fromWire.size).toBe(ids.length);
   });
 
   it('avoids a safe id that appears later in the list', () => {
-    const { toWire } = wireIds(['a b', 'q0']);
-    expect(toWire.get('a b')).toBe('q1');
+    const { toWire } = wireIds(['a b', 'a_b', '!', 'q0']);
+    expect(toWire.get('a b')).toBe('a_b_2');
+    expect(toWire.get('a_b')).toBe('a_b');
+    expect(toWire.get('!')).toBe('q1');
     expect(toWire.get('q0')).toBe('q0');
   });
 });

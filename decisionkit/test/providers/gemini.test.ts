@@ -47,7 +47,7 @@ describe('gemini provider: request', () => {
     const fetch = fakeFetch({
       json: {
         answers: {
-          q0: { type: 'noul', noul: 0.97, confidence: 0.97 },
+          is_damaged: { type: 'noul', noul: 0.97, confidence: 0.97 },
           route: { type: 'choice', choice: 'refund', confidence: 0.9, probabilities: { refund: 0.9, replace: 0.1 } },
           plain: { type: 'noul', noul: 0.2, confidence: 0.8 },
           urgency: { type: 'score', score: 1.3, confidence: 0.45, probabilities: { '2': 0.45, '0': 0.15, '1': 0.4 } },
@@ -100,7 +100,7 @@ describe('gemini provider: request', () => {
         { type: 'document', uri: 'https://example.com/d.pdf' },
       ],
       questions: {
-        q0: {
+        is_damaged: {
           type: 'noul',
           instructions: 'Damaged?',
           criteria: { true_description: 'Visible damage.', false_description: 'Intact.' },

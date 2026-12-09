@@ -383,8 +383,10 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * Maps caller question ids to ids every wire accepts (Gemini only allows
- * `[A-Za-z0-9_-]`; hosted Ollama caps length). Safe ids are kept verbatim so
- * raw payloads stay readable; others become `q<index>` (collision-free).
+ * `[A-Za-z0-9_-]`; hosted Ollama caps length). Safe ids are kept verbatim;
+ * others are sanitised so raw payloads and server logs stay readable
+ * (`topics[0]` → `topics_0`, `is.billing?` → `is_billing`), with a numeric
+ * suffix against collisions, and `q<n>` only when nothing readable is left.
  * Returns `toWire` / `fromWire` lookups.
  */
 export function wireIds(ids: readonly string[]): { toWire: Map<string, string>; fromWire: Map<string, string> } {
@@ -395,8 +397,9 @@ export function wireIds(ids: readonly string[]): { toWire: Map<string, string>; 
   for (const id of ids) {
     let wire = id;
     if (!SAFE_ID.test(id)) {
-      do wire = `q${counter++}`;
-      while (taken.has(wire));
+      const base = id.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 56);
+      wire = base || `q${counter++}`;
+      for (let n = 2; taken.has(wire); n++) wire = base ? `${base}_${n}` : `q${counter++}`;
       taken.add(wire);
     }
     toWire.set(id, wire);
