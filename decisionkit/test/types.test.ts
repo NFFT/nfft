@@ -10,6 +10,7 @@ import {
   type ChoiceAnswer,
   type DecisionClient,
   type MultiAnswer,
+  type QuestionSet,
   type RefusalAnswer,
   type ScoreAnswer,
 } from '../src/index.js';
@@ -62,6 +63,16 @@ describe('answer inference', () => {
       .catch(() => null);
     if (!r) return;
     expectTypeOf(r.answers.pick.choice).toEqualTypeOf<'a' | 'b'>();
+  });
+
+  it('questions kept in a variable: satisfies keeps the literals, a QuestionSet annotation widens them (as the README says)', async () => {
+    const kept = { topic: q.choice('Topic?', ['a', 'b']) } satisfies QuestionSet;
+    const widened: QuestionSet = { topic: q.choice('Topic?', ['a', 'b']) };
+    const c = client();
+    const r1 = await c.decide({ input: 'x', questions: kept }).catch(() => null);
+    const r2 = await c.decide({ input: 'x', questions: widened }).catch(() => null);
+    if (r1) expectTypeOf(r1.answers.topic.choice).toEqualTypeOf<'a' | 'b'>();
+    if (r2) expectTypeOf(r2.answers['topic']!).toEqualTypeOf<BooleanAnswer | ChoiceAnswer | ScoreAnswer | MultiAnswer>();
   });
 
   it('ask() returns the one answer, never a refusal', async () => {
