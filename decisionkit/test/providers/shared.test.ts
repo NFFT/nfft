@@ -506,4 +506,40 @@ describe('wireIds', () => {
     expect(toWire.get('!')).toBe('q1');
     expect(toWire.get('q0')).toBe('q0');
   });
+
+  it('leaves room for a collision suffix within 64 characters', () => {
+    const long = 'a'.repeat(70);
+    const { toWire } = wireIds([`${long}.`, `${long} `, `${long}?`]);
+    expect([...toWire.values()]).toEqual(['a'.repeat(56), `${'a'.repeat(56)}_2`, `${'a'.repeat(56)}_3`]);
+  });
+
+  it('property: always a one-to-one mapping onto safe ids that keeps safe ids', () => {
+    let seed = 11; // mulberry32
+    const rand = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    // Few characters, so sanitised ids collide with each other and with safe ones.
+    const alphabet = ['a', 'b', '_', '-', '.', ' ', '[', '0', '2', 'q', 'é'];
+    for (let run = 0; run < 2000; run++) {
+      const ids = new Set<string>();
+      const count = 1 + rand(10);
+      while (ids.size < count) {
+        const len = rand(4) === 0 ? 50 + rand(30) : 1 + rand(6);
+        ids.add(Array.from({ length: len }, () => alphabet[rand(alphabet.length)]).join(''));
+      }
+      const list = [...ids];
+      const { toWire, fromWire } = wireIds(list);
+      const context = JSON.stringify(list);
+      expect(fromWire.size, context).toBe(list.length);
+      for (const id of list) {
+        const wire = toWire.get(id)!;
+        expect(wire, context).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+        expect(fromWire.get(wire), context).toBe(id);
+        if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) expect(wire, context).toBe(id);
+      }
+    }
+  });
 });
