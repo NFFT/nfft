@@ -135,8 +135,10 @@ q.score('Severity', ['cosmetic', { label: 'functional', description: 'feature br
   `level` the most probable level, `label` its label. To map onto your own
   scale (e.g. 1–5), use `level + 1` or `score + 1`.
 - `multi` has no native wire type anywhere; the library asks one yes/no
-  question per option and assembles the result. `selected` is sorted by
-  probability.
+  question per option and assembles the result. `selected` holds the options
+  whose probability is at least `threshold` (default 0.5), sorted by
+  probability; `probabilities` has every option. A multi answer has no single
+  `confidence`.
 - Use `client.ask(input, question)` to get one answer directly. It never
   returns a refusal (a refusal falls back, whatever `allowRefusals` says);
   use `decide` for that.
@@ -229,7 +231,8 @@ local presets share one implementation. vLLM and LM Studio *additionally*
 serve OpenAI's `/v1/decisions` shape; use `type: 'openai'` with
 `baseUrl: 'http://localhost:8000/v1', compat: 'vllm'` if you prefer it
 (`compat: 'vllm'` sends JSON parts as text, allows at most 64 text-only
-questions, omits OpenAI-only fields and does not read `OPENAI_API_KEY`).
+questions, omits OpenAI-only fields, does not read `OPENAI_API_KEY` and has
+no default model: name the served model in `defaultModel` or the route).
 
 Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
 `headers`, `limits` (override detected limits, e.g. a local model that accepts
@@ -366,7 +369,9 @@ createDecisionClient({
 
 If any (or the listed `questions`) answer's `confidence` is below the
 threshold, the next target is asked; listed ids that the request did not ask
-are ignored. If the next target fails or the call's deadline expires, the
+are ignored. A `multi` answer counts as unsure when any of its options is
+(`max(p, 1 - p)` below the threshold), and a refusal (with `allowRefusals`)
+always does. If the next target fails or the call's deadline expires, the
 earlier answer is still returned (a caller abort still aborts). Note that confidence is not comparable across
 models in an absolute sense; tune thresholds per model.
 
@@ -451,9 +456,12 @@ is thrown directly only for invalid requests and configuration (before any
 call), caller aborts, the overall `timeoutMs`, and errors your `fallbackOn`
 excludes.
 
-Errors also carry `status`, `provider`, `model`, `requestId`, `providerCode`,
-`retryAfterMs`, the raw `body`, and — when thrown by `decide()` — the full
-`attempts` trail (`JSON.stringify(error)` includes a flat copy for logs):
+Errors also carry `status`, `provider`, `model`, `requestId` (the
+provider's, when it returned one), `providerCode`, `retryAfterMs`, the raw
+`body`, and — when thrown by `decide()` — the full `attempts` trail
+(`JSON.stringify(error)` includes a flat copy for logs). Your own per-call
+`requestId` is not on the error; correlate through the `onFailure` event,
+which carries it:
 
 ```ts
 import { AllTargetsFailedError, DecisionError } from 'decisionkit';
@@ -561,7 +569,10 @@ createMockProvider({
 Questions you leave out get deterministic defaults (booleans 0.8, the first
 option, the highest level). Any value may also be a raw answer from `answer`
 (also exported by `decisionkit/testing`), e.g. `answer.refusal('policy')` to test
-refusal handling.
+refusal handling. A `respond` function may instead return a full
+`ProviderResponse` (`{ answers, raw }`, optionally `model`, `usage`, …), which is passed through
+verbatim, e.g. to test missing or malformed answers. `mock.fail('timeout')`
+queues more failures (codes or `DecisionError`s) while a test runs.
 
 You can also inject `fetch` (any WHATWG-compatible implementation), a `clock`
 and a `random` source into the client for fully deterministic tests.
