@@ -8,6 +8,7 @@ import { DecisionError } from '../../src/core/errors.js';
 import {
   firstHeader,
   httpError,
+  appendPath,
   joinUrl,
   lowercaseHeaders,
   parseDurationMs,
@@ -296,6 +297,16 @@ describe('URL and header helpers', () => {
     // Only whole segments overlap, and the host never counts.
     expect(joinUrl('http://h/v10', '/v1/systemone')).toBe('http://h/v10/v1/systemone');
     expect(joinUrl('http://v1', '/v1/systemone')).toBe('http://v1/v1/systemone');
+  });
+
+  it('puts the path before a query or fragment in the base, which is kept', () => {
+    expect(joinUrl('https://gw/openai?api-version=2025-01-01', '/decisions')).toBe('https://gw/openai/decisions?api-version=2025-01-01');
+    expect(joinUrl('https://gw/v1/?k=1', '/v1/systemone')).toBe('https://gw/v1/systemone?k=1');
+    expect(joinUrl('https://gw/v1/decisions?k=1', '/decisions')).toBe('https://gw/v1/decisions?k=1');
+    expect(joinUrl('http://h:11434#x', '/v1/systemone')).toBe('http://h:11434/v1/systemone#x');
+    // Segments inside the query never count as overlap.
+    expect(joinUrl('https://gw/a?next=/v1', '/v1/systemone')).toBe('https://gw/a/v1/systemone?next=/v1');
+    expect(appendPath('https://gw/v1?k=1', '/v1/systemone')).toBe('https://gw/v1/v1/systemone?k=1');
   });
 
   it('lower-cases header names; a later spelling of the same name wins', () => {

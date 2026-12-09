@@ -46,6 +46,16 @@ async function send(options: Options, request: PreparedRequest = oneBool, respon
   return { call: fetch.calls[0]!, res };
 }
 
+describe('system one wire: request ids', () => {
+  it('a success reads the same request-id headers as an error', async () => {
+    const ok = await send({ baseUrl: 'https://decide.internal' }, oneBool, { json: okBool.json, headers: { 'request-id': 'rid-ok' } });
+    expect(ok.res.requestId).toBe('rid-ok');
+    const fetch = fakeFetch({ status: 503, json: {}, headers: { 'request-id': 'rid-err' } });
+    const error = await rejection(createSystemOneProvider('s1', { baseUrl: 'https://decide.internal' }).decide(oneBool, ctx(fetch)));
+    expect(error.requestId).toBe('rid-err');
+  });
+});
+
 describe('system one wire: configuration', () => {
   it('rejects an unknown preset (inherited Object keys included) with the known list', () => {
     for (const preset of ['ollamma', 'toString']) {

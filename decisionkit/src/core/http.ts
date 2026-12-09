@@ -195,19 +195,19 @@ export function redactUrl(url: string): string {
  * gave explicitly goes through `appendPath` instead.
  */
 export function joinUrl(base: string, path: string): string {
-  const trimmed = base.replace(/\/+$/, '');
+  const [root, suffix] = splitQuery(base);
+  const trimmed = root.replace(/\/+$/, '');
   const tail = path.replace(/^\/+/, '');
-  const queryAt = trimmed.search(/[?#]/);
-  if (queryAt !== -1 || !tail) return `${trimmed}/${tail}`;
+  if (!tail) return `${trimmed}/${suffix}`;
   const baseSegments = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '').split('/').filter(Boolean);
   const pathSegments = tail.split('/');
   for (let k = Math.min(baseSegments.length, pathSegments.length); k > 0; k--) {
     if (baseSegments.slice(-k).join('/') === pathSegments.slice(0, k).join('/')) {
       const rest = pathSegments.slice(k).join('/');
-      return rest ? `${trimmed}/${rest}` : trimmed;
+      return `${rest ? `${trimmed}/${rest}` : trimmed}${suffix}`;
     }
   }
-  return `${trimmed}/${tail}`;
+  return `${trimmed}/${tail}${suffix}`;
 }
 
 /**
@@ -215,5 +215,16 @@ export function joinUrl(base: string, path: string): string {
  * option, which must reach gateways that map `/v1/v1/...` deliberately.
  */
 export function appendPath(base: string, path: string): string {
-  return `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
+  const [root, suffix] = splitQuery(base);
+  return `${root.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}${suffix}`;
+}
+
+/**
+ * Splits a URL into everything before its query or fragment, and the rest:
+ * a `baseUrl` such as `https://gw/openai?api-version=2025-01-01` keeps its
+ * query after the endpoint path instead of swallowing it.
+ */
+function splitQuery(url: string): [string, string] {
+  const at = url.search(/[?#]/);
+  return at === -1 ? [url, ''] : [url.slice(0, at), url.slice(at)];
 }

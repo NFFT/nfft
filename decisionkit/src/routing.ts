@@ -65,7 +65,12 @@ export function parseRoute(route: RouteSpec): ResolvedTarget[] {
           .filter(Boolean)
       : route;
   if (!Array.isArray(items) && typeof route !== 'string') throw configError('route must be an array or a string');
-  const targets = items.map(parseTarget);
+  // Array.from: a hole (['gemini', , 'local']) becomes undefined and is
+  // reported like any invalid target, instead of being skipped by map().
+  const targets = Array.from(items, (item, i) => {
+    if (item === undefined) throw configError(`route entry ${i} is empty (a stray comma, or an unset variable?)`);
+    return parseTarget(item);
+  });
   if (targets.length === 0) throw configError('route must contain at least one target');
   const seen = new Set<string>();
   for (const t of targets) {

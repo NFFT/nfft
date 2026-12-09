@@ -247,7 +247,8 @@ Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
   `/decisions` when `baseUrl` already ends in a version (`…/v1beta`).
 
 Segments the URL already ends with are not repeated, so the full endpoint from
-the table above works too. An explicit `path` option is appended verbatim.
+the table above works too. An explicit `path` option is appended verbatim. A
+query string in `baseUrl` (`?api-version=…` for a gateway) stays at the end.
 Protocol-specific options:
 
 ```ts sketch

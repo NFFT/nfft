@@ -131,3 +131,17 @@ describe('an explicit path is appended verbatim', () => {
     });
   }
 });
+
+describe('a baseUrl with a query string (e.g. an API version for a gateway)', () => {
+  const cases: [string, ProviderConfig, string][] = [
+    ['openai', { type: 'openai', apiKey: 'k', baseUrl: 'https://gw.corp/openai?api-version=2025-01-01' }, 'https://gw.corp/openai/decisions?api-version=2025-01-01'],
+    ['system one', { type: 'jev', apiKey: 'k', baseUrl: 'https://gw.corp?tenant=7', defaultModel: 'm' }, 'https://gw.corp/v1/systemone?tenant=7'],
+    ['gemini', { type: 'gemini', apiKey: 'k', baseUrl: 'https://gw.corp/google?tenant=7' }, 'https://gw.corp/google/v1beta/decisions?tenant=7'],
+    ['gemini, base ending in its version', { type: 'gemini', apiKey: 'k', baseUrl: 'https://gw.corp/v1beta?tenant=7' }, 'https://gw.corp/v1beta/decisions?tenant=7'],
+  ];
+  for (const [name, config, expected] of cases) {
+    it(`${name}: the endpoint path goes before the query`, async () => {
+      expect((await capture(config)).url).toBe(expected);
+    });
+  }
+});

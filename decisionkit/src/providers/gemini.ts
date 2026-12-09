@@ -99,7 +99,8 @@ export function createGeminiProvider(name: string, options: GeminiProviderOption
 
   /** Joins `{version}/{path}` to the base, unless the base already ends in a version segment. */
   function versioned(base: string, version: string, path: string): string {
-    return VERSION_SEGMENT.test(base) ? joinUrl(base, path) : joinUrl(base, `${version}/${path}`);
+    // The version check ignores a query (`…/v1beta?tenant=7`), as joinUrl does.
+    return VERSION_SEGMENT.test(base.replace(/[?#].*$/s, '')) ? joinUrl(base, path) : joinUrl(base, `${version}/${path}`);
   }
 
   function endpoint(): string {

@@ -83,7 +83,7 @@ export interface SystemOneProviderOptions extends BaseProviderOptions {
   envKeys?: readonly string[] | undefined;
   /** Jev: send `TypeSafe-Danger-Zone-Long-Context: true` (64k/32k → 262k tokens; slower, less accurate). */
   longContext?: boolean | undefined;
-  /** Response headers holding the request id, checked in order before `x-request-id`. */
+  /** Response headers holding the request id, checked in order before `x-request-id` and `request-id`. */
   requestIdHeaders?: readonly string[] | undefined;
 }
 
@@ -318,7 +318,8 @@ export function createSystemOneProvider(
   const requireApiKey = options.requireApiKey ?? preset?.requireApiKey ?? false;
   const envKeys = options.envKeys ?? preset?.envKeys ?? [];
   const readEnv = options.envKeys !== undefined || requireApiKey || isVendorHost(url, preset?.envKeyHosts ?? []);
-  const requestIdHeaders = [...(options.requestIdHeaders ?? preset?.requestIdHeaders ?? []), 'x-request-id'];
+  // The same headers on success and error (httpError's fallbacks are x-request-id, request-id).
+  const requestIdHeaders = [...(options.requestIdHeaders ?? preset?.requestIdHeaders ?? []), 'x-request-id', 'request-id'];
   const limits = resolveLimits(imageMode, preset?.limits, options.limits);
 
   async function decide(request: PreparedRequest, ctx: ProviderCallContext): Promise<ProviderResponse> {
