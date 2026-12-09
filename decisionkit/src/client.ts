@@ -249,6 +249,10 @@ export class DecisionClient<Refusals extends boolean = false> {
 
     for (const [name, route] of Object.entries(config.routes ?? {})) this.routes.set(name, this.checkRoute(parseRoute(route)));
 
+    if (config.route !== undefined && config.defaultRoute !== undefined) {
+      // One of them would be ignored; which one the caller meant is a guess.
+      throw configError(`pass either \`route\` or \`defaultRoute\` ("${config.defaultRoute}"), not both`);
+    }
     if (config.route !== undefined) {
       this.active = { kind: 'inline', targets: this.checkRoute(parseRoute(config.route)) };
     } else if (config.defaultRoute !== undefined) {

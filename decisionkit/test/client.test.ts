@@ -614,6 +614,10 @@ describe('validation and configuration errors', () => {
     expect(() => createDecisionClient({ providers: { 'a/b': a } })).toThrow(/invalid provider name/);
     expect(() => createDecisionClient({ providers: { x: { type: 'nope' } as never } })).toThrow(/unknown type "nope"/);
     expect(() => createDecisionClient({ providers: { a }, defaultRoute: 'missing' })).toThrow(/defaultRoute/);
+    // Both given: one would be silently ignored, so neither wins.
+    expect(() => createDecisionClient({ providers: { a }, route: ['a'], routes: { r: ['a'] }, defaultRoute: 'r' })).toThrow(
+      /either `route` or `defaultRoute` \("r"\), not both/,
+    );
     expect(() => createDecisionClient({ providers: { a }, escalate: { minConfidence: 3 } })).toThrow(/minConfidence/);
   });
 
