@@ -24,7 +24,7 @@ import { createDecisionClient, q } from 'decisionkit';
 
 const decisions = createDecisionClient({
   providers: {
-    gemini: { type: 'gemini' },                         // GEMINI_API_KEY
+    gemini: { type: 'gemini' },                         // GOOGLE_API_KEY or GEMINI_API_KEY
     jev: { type: 'jev' },                               // TYPESAFE_API_KEY
     local: { type: 'ollama', defaultModel: 'nimble' },  // http://localhost:11434
   },
@@ -181,7 +181,9 @@ the answers are reassembled.
 Declare providers under any name you like; `type` picks the protocol or preset.
 Keys come from `apiKey` (a string or a function, sync or async, for rotation)
 or the conventional environment variable. A key function that throws (say,
-the vault is down) fails that target with `authentication`, naming the cause.
+the vault is down) fails that target with `authentication`, naming the cause;
+one that returns `undefined` means "no key" (the environment is not consulted
+as a fallback), which fails a provider that requires one.
 
 When the providers object is declared on its own, keep the `type` literals
 with `satisfies` (a plain object literal widens `'ollama'` to `string`):
@@ -207,16 +209,18 @@ default), so `apiKey: null` from a config file cannot be sent as a key.
 | `openrouter` | OpenRouter System One API | `https://openrouter.ai/api/v1/systemone` | `typesafe/jev-1.14` | `OPENROUTER_API_KEY` |
 | `perplexity` | Perplexity decisions | `https://api.perplexity.ai/v1/decisions` | `pplx-decider-latest` | `PERPLEXITY_API_KEY` |
 | `ollama` | Ollama ≥ 0.35 | `http://localhost:11434/v1/systemone` | – | `OLLAMA_API_KEY`, only for `https://ollama.com` |
-| `ollaya` | Ollaya | `http://127.0.0.1:11435/v1/systemone` | – | optional |
-| `llamacpp` | llama.cpp `llama-server` | `http://127.0.0.1:9931/v1/systemone` | – | optional |
+| `ollaya` | Ollaya | `http://127.0.0.1:11435/v1/systemone` | – | optional: `OLLAYA_API_KEY` |
+| `llamacpp` | llama.cpp `llama-server` | `http://127.0.0.1:9931/v1/systemone` | – | optional: `LLAMA_API_KEY` |
 | `lmstudio` | LM Studio | `http://localhost:1234/v1/systemone` | – | – |
-| `vllm` | vLLM | `http://localhost:8000/v1/systemone` | – | optional |
+| `vllm` | vLLM | `http://localhost:8000/v1/systemone` | – | optional: `VLLM_API_KEY` |
 | `sglang` | SGLang | `http://127.0.0.1:30000/v1/systemone` | – | – |
 | `systemone` | any other System One server | `baseUrl` required | – | `envKeys` |
 
 "optional" keys (Ollaya, llama.cpp, vLLM) are read from their environment
 variables only with `requireApiKey: true`, so a key meant for one machine is
-never sent to another; an explicit `apiKey` is always used. A caller-supplied
+never sent to another; an explicit `apiKey` is always used. Passing `envKeys`
+yourself (System One types) also turns the lookup on: the variables you list
+are always read. A caller-supplied
 `Authorization` header (or `x-goog-api-key` for Gemini) in `headers` replaces
 the configured key entirely, e.g. for a gateway with its own auth.
 
@@ -240,11 +244,14 @@ Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
 255 options). What `baseUrl` points at depends on the protocol:
 
 - System One (`jev`, the local presets, `systemone`): the server root
-  (`http://gpu-box:11434`); `/v1/systemone` is appended.
+  (`http://gpu-box:11434`); `/v1/systemone` is appended (`/v1/decisions` for
+  `perplexity`).
 - `openai`: the API root *including* `/v1` (`http://localhost:8000/v1`);
   `/decisions` is appended.
 - `gemini`: the server root; `/v1beta/decisions` is appended, or only
-  `/decisions` when `baseUrl` already ends in a version (`…/v1beta`).
+  `/decisions` when `baseUrl` already ends in a version segment (`…/v1beta`;
+  a `…/v1` is kept as given, although Google serves decisions only on
+  `v1beta`).
 
 Segments the URL already ends with are not repeated, so the full endpoint from
 the table above works too. An explicit `path` option is appended verbatim. A
@@ -299,7 +306,7 @@ createDecisionClient({
   providers: { … },
   route: [...],
   routes: { cheap: ['local', 'jev'], careful: ['gemini', 'openai'] }, // named routes
-  defaultRoute: undefined,   // or 'cheap': start on a named route instead of `route`
+  defaultRoute: undefined,   // or 'cheap': start on a named route (instead of `route`, not with it)
   retry: { maxRetries: 2, initialDelayMs: 250, maxDelayMs: 8000, multiplier: 2,
            jitter: 'full', maxRetryAfterMs: 20000 },                    // defaults shown
   circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 30000 }, // see below
@@ -314,10 +321,13 @@ createDecisionClient({
 });
 ```
 
-Per call, override any of these: `decide(request, { route: 'cheap', signal,
+Per call, override these: `decide(request, { route: 'cheap', signal,
 timeoutMs, attemptTimeoutMs, retry, escalate, hedge, allowRefusals })`
 (`escalate: false` / `hedge: false` switch them off for one call; an
-`undefined` field means the client's setting). Invalid values throw a
+`undefined` field means the client's setting). `fallbackOn`, `circuitBreaker`
+and `maxConcurrentChunks` are client-wide only. Where a setting exists at
+several levels, the call's value wins over the route target's
+(`attemptTimeoutMs`), which wins over the client's. Invalid values throw a
 `configuration` error before any request is sent.
 
 If you keep options in a variable, write `const opts = { … } satisfies
@@ -334,7 +344,8 @@ failed requests. Only failures that say something about the target count
 one probe call is let through while other calls keep skipping the target; its
 success closes the circuit, its failure re-opens it. After `resetCircuits()`
 or `updateProvider()` (say, a rotated key), calls still in flight from before
-do not count against the fresh circuit.
+do not count against the fresh circuit. A changed `circuitBreaker` policy
+(`configure()`) applies at once, to existing circuits too.
 
 A provider that ignores its abort signal cannot stall a call: every attempt is
 raced against its timeout. A timeout raised by your own `fetch` (for example
@@ -410,6 +421,7 @@ decisions.enable('gemini');
 decisions.addProvider('backup', { type: 'openrouter' });
 decisions.updateProvider('jev', { apiKey: rotatedKey });   // merge + rebuild, resets its circuits
 decisions.removeProvider('backup', { prune: true });       // and drop it from routes
+// removeProvider() and removeRoute() do nothing for a name they do not know
 
 decisions.configure({ retry: { maxRetries: 0 }, attemptTimeoutMs: 5000, escalate: false, hedge: { afterMs: 500 } });
 // omitted or undefined fields keep their value; escalate/hedge: false switch them off
@@ -421,6 +433,7 @@ decisions.status();
 // { routeName, route: ['jev/jev-1.14.0', …], routes, providers, disabled,
 //   targets: [{ label, provider, model, enabled, circuit: { state, consecutiveFailures, retryAt? } }],
 //   settings: { timeoutMs, retry, hedge, escalate, fallbackOn: 'default' | 'custom' | codes, … } }
+// targets: every target of the active route and of the named routes
 ```
 
 `setPrimary` / `setFallbacks` produce an inline route: when a named route was
@@ -439,21 +452,24 @@ Every failure is a `DecisionError` with a stable `code`:
 
 | `code` | Meaning | Retried on the same target |
 |---|---|---|
-| `invalid_request` | Malformed request or provider limit | no |
+| `invalid_request` | Malformed request or provider limit (400, 413, 422) | no |
 | `authentication` / `permission` | Missing/invalid key, no access | no |
 | `not_found` | Unknown model or endpoint | no |
 | `rate_limited` | 429; `retryAfterMs` when the server said | yes |
 | `quota_exceeded` | Out of credit (`insufficient_quota`, 402) | no |
-| `overloaded` / `server` | 503/529 / other 5xx | yes |
-| `timeout` / `network` | Attempt timed out (also your own fetch's timeout) / connection failed | yes |
+| `overloaded` / `server` | 503/529 / other 5xx and 409 | yes |
+| `timeout` / `network` | Attempt timed out (also your own fetch's timeout, 408, 504) / connection failed | yes |
 | `invalid_response` | Empty/unparseable body (retried), or an answer that breaks the schema (not retried) | if transient |
 | `content_blocked` | Safety block or refusal | no |
-| `unsupported` | Target cannot serve this input | (skipped) |
+| `unsupported` | Target cannot serve this input: skipped up front (limits, modality), or a failed attempt when the adapter finds it while encoding (e.g. a media type) | no |
 | `circuit_open` | Target temporarily disabled by its breaker | (skipped) |
 | `disabled` | Target or provider switched off with `disable()` | (skipped) |
 | `aborted` | Your `AbortSignal` fired (or a hedge loser was cancelled) | never falls back |
 | `configuration` | Bad client config or option, including an unknown option key (`baseURL`: "did you mean `baseUrl`?") | — |
 | `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
+
+OpenAI's `x-should-retry` response header, when present, overrides the
+table's retry decision for that response.
 
 With the default `fallbackOn` every failure moves on to the next target, so
 when nothing answers `decide()` throws an `AllTargetsFailedError` (code
@@ -527,9 +543,11 @@ process); pass `onHookError: (error, hook) => …` in the config to see them. Ev
 `{ label, provider, model }` objects (in `result.attempts` the `target` is the
 label string); `onTargetSkipped`'s `reason` is a `DecisionError` (`disabled`,
 `unsupported` for limits, `circuit_open`, or `configuration` for a target
-without a model); skipped targets appear in `attempts` with `attempt: 0` and
+without a model, a provider removed while the call ran, or a custom
+provider whose `limits()` threw); skipped targets appear in `attempts` with `attempt: 0` and
 `skipped: true`;
-`onEscalate`'s `to` is absent when no target is left to ask.
+`onEscalate`'s `to` is absent when no target is left to ask, and may be an
+earlier target than `from` when a hedge started later answered first.
 
 ---
 
@@ -551,13 +569,15 @@ const { answers, provider } = await client.decide({ input: 'WIN A PRIZE', questi
 ```
 
 `ManualClock` is a virtual clock for the client's `clock` option. By default
-every `sleep` (retry backoff, hedge delays, the mock's `latencyMs`) completes
-at once and moves virtual time forward. `new ManualClock(false)` instead
-holds sleeps and timers until the test calls `await clock.advance(ms)`,
-for testing attempt timeouts, deadlines, hedging and circuit cooldowns step
-by step. Your own `Clock` needs `now()`, `sleep(ms, signal)` and
-`setTimer(fn, ms)` returning a cancel function; a timer for `Infinity` must
-never fire.
+every `sleep` (retry backoff, the mock's `latencyMs`) completes at once and
+moves virtual time forward, firing the timers that fall due on the way.
+Timers (attempt timeouts, hedge delays, the call's deadline) never fire on
+their own: with mocks that answer instantly, a hedge is never started.
+`new ManualClock(false)` holds sleeps too, and the test drives time with
+`await clock.advance(ms)`, for testing attempt timeouts, deadlines, hedging
+and circuit cooldowns step by step. Your own `Clock` needs `now()`,
+`sleep(ms, signal)` and `setTimer(fn, ms)` returning a cancel function; the
+client passes `Infinity` for "no limit", so such a timer should never fire.
 
 Prefer `respondWith` to script answers: it is keyed like your questions, so a
 misspelled question id or option value is a compile error (and throws at
@@ -581,8 +601,8 @@ createMockProvider({
     urgency: [0.3, 0.7],                   // per level
     topics: { refund: 0.9 },               // per option; missing ones are 0
   }),
-  failures: ['rate_limited'],              // thrown first, one per call
-  latencyMs: 20,                           // real timers, abortable
+  failures: ['rate_limited'],              // thrown first, one per attempt
+  latencyMs: 20,                           // on the client's clock, abortable
 });
 ```
 
@@ -616,7 +636,9 @@ const inHouse: DecisionProvider = {
   limits: () => ({ maxQuestions: 100, minChoiceOptions: 2, maxChoiceOptions: 50,
                    minScoreLevels: 2, maxScoreLevels: 10, modalities: ['text'], mediaUrls: false }),
   async decide(request, ctx) {
-    // request.questions: [id, { type: 'boolean' | 'choice' | 'score', … }][]; ctx: { model, signal, fetch, attempt }
+    // request.questions: [id, { type: 'boolean' | 'choice' | 'score', … }][];
+    // ctx: { model, signal, fetch, attempt, now(), sleep? } — use ctx.now / ctx.sleep
+    // rather than Date.now / setTimeout so tests with a ManualClock stay virtual
     return { answers: { /* id → { type: 'boolean', probability } | … */ }, raw: null };
   },
 };
@@ -627,7 +649,9 @@ createDecisionClient({ providers: { inhouse: inHouse, gemini: { type: 'gemini' }
 Throw `DecisionError`s from `decide` to control retry/fallback behaviour; any
 other exception (including a bug such as a `TypeError`) is treated like a
 failed `fetch`: a retryable `network` error with the original as `cause`. The
-client handles chunking, argmax, confidence and validation.
+client handles chunking, argmax, confidence and validation. It does not
+renormalise the probabilities you return, and a `score` you return is used
+as the expected level instead of the one it would compute.
 
 ---
 
@@ -671,7 +695,7 @@ npm install
 npm test            # vitest: unit, adapter contract, routing and real-HTTP e2e tests
 npm run typecheck   # strict tsc incl. type-level tests
 npm run build       # dist/
-npm run check       # all of the above
+npm run check       # typecheck, test, README example check, build
 npm run test:pack   # pack, install into a scratch app, import + type-check the published build
                     # (also runs it under Bun and Deno when they are installed)
 npm run test:live   # opt-in: real endpoints for every provider whose key is set (see test/live)

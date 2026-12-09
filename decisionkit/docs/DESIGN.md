@@ -36,7 +36,8 @@ implement the same interface.
   outranks every requested option: then the answer is about something else
   and is rejected (`invalid_response`) instead of promoting a runner-up.
 - **Multi-select** is expanded into one boolean per option (`id[i]`) because no
-  wire protocol has it natively; the router keeps those booleans in one chunk.
+  wire protocol has it natively; the router keeps those booleans in one chunk
+  whenever they fit (a multi question larger than the limit is split itself).
 - **Booleans with rubrics** go to OpenAI as a typed true/false choice so the
   descriptions are not lost (OpenAI predicates have no criteria).
 
@@ -125,8 +126,10 @@ interface disagree. The check must never reject what the library itself
 hands out: targets from events and `status()` (with `label`, `enabled`,
 `circuit`) are accepted as targets, and a preset spread into a System One
 config is accepted. Hook objects are often class instances with helpers of
-their own, so only functions named like a hook (`onX`, or a near miss such
-as `onsuccess`) are checked, prototype methods included. Call options put on
+their own, so only functions that look like a hook are checked: an own
+`onX` function must be a known hook, while an inherited (prototype) method
+is rejected only when it is a near miss of one (`onsuccess`, `onSucess`), so
+a class's own helpers such as `onDestroy` on its prototype are left alone. Call options put on
 the request object are pointed to the second argument of `decide()`.
 Values of the wrong kind get the same treatment, because a merge would drop
 them silently: `retry: false`, `circuitBreaker: false`, `escalate: true`,
