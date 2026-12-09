@@ -25,6 +25,7 @@ import {
   mergeLimits,
   probabilityMap,
   tokenCount,
+  checkOptionKinds,
   checkProviderOptions,
 } from './shared.js';
 import { keysOf } from '../core/options.js';
@@ -115,6 +116,15 @@ const OPENAI_KEYS = keysOf<Omit<OpenAIProviderOptions, keyof BaseProviderOptions
 /** Creates a provider speaking the OpenAI Decisions wire protocol. */
 export function createOpenAIProvider(name: string, options: OpenAIProviderOptions = {}): DecisionProvider {
   checkProviderOptions(`provider "${name}" (openai)`, options, OPENAI_KEYS);
+  checkOptionKinds(`provider "${name}" (openai)`, options, {
+    organization: 'string',
+    project: 'string',
+    safetyIdentifier: 'string',
+    promptCacheKey: 'string',
+    path: 'string',
+    requireApiKey: 'boolean',
+    compat: ['openai', 'vllm'],
+  });
   const compat = options.compat ?? 'openai';
   const limits = mergeLimits(compat === 'vllm' ? VLLM_LIMITS : DEFAULT_LIMITS, options.limits);
   // An explicit path is taken as given; the default is merged with a base that already ends with it.

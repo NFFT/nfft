@@ -26,9 +26,10 @@ import {
   probabilityMap,
   tokenCount,
   wireIds,
+  checkOptionKinds,
   checkProviderOptions,
 } from './shared.js';
-import { checkOptionKeys, keysOf } from '../core/options.js';
+import { checkOptionKeys, keysOf, show } from '../core/options.js';
 import type {
   BaseProviderOptions,
   DecisionProvider,
@@ -93,7 +94,26 @@ const VERTEX_KEYS = keysOf<NonNullable<GeminiProviderOptions['vertex']>>()(['pro
 /** Creates a provider for Google's Gemini Decisions API. */
 export function createGeminiProvider(name: string, options: GeminiProviderOptions = {}): DecisionProvider {
   checkProviderOptions(`provider "${name}" (gemini)`, options, GEMINI_KEYS);
+  checkOptionKinds(`provider "${name}" (gemini)`, options, { apiVersion: 'string' });
+  if (options.vertex !== undefined && !isRecord(options.vertex)) {
+    throw new DecisionError({
+      code: 'configuration',
+      message: `provider "${name}" (gemini): vertex must be { project, location?, accessToken }, got ${show(options.vertex)}`,
+    });
+  }
   checkOptionKeys(`provider "${name}": vertex`, options.vertex, VERTEX_KEYS);
+  if (options.vertex) {
+    checkOptionKinds(`provider "${name}" (gemini): vertex`, options.vertex, { project: 'string', location: 'string', accessToken: 'key' });
+    if (!options.vertex.project) {
+      throw new DecisionError({ code: 'configuration', message: `provider "${name}" (gemini): vertex.project is required` });
+    }
+    if (options.vertex.accessToken === undefined) {
+      throw new DecisionError({
+        code: 'configuration',
+        message: `provider "${name}" (gemini): vertex.accessToken is required (a token, or a function returning a fresh one)`,
+      });
+    }
+  }
   const limits = mergeLimits(BASE_LIMITS, options.limits);
   const vertex = options.vertex;
 

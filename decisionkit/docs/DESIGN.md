@@ -137,7 +137,11 @@ Values of the wrong kind get the same treatment, because a merge would drop
 them silently: `retry: false`, `circuitBreaker: false`, `escalate: true`,
 `fallbackOn: 'timeout'` or an unknown code in it, `allowRefusals: 'false'`
 from an env var, a `signal` that is not an `AbortSignal`, a `baseUrl` that is
-not an http(s) URL, and unknown keys in questions and their option specs.
+not an http(s) URL, `escalate.questions` as a string, provider options of the
+wrong kind (`requireApiKey: 'no'` would read as true, `compat: 'VLLM'` as the
+default mode, `limits.modalities: 'text'` would pass `includes`), a `preset`
+that a preset `type` would ignore, and unknown keys in questions and their
+option specs. Each adapter declares its options' kinds next to their keys.
 Async hooks are not awaited, but their rejections go to `onHookError` like
 thrown errors, so a failing metrics sink can never take the process down.
 

@@ -451,6 +451,45 @@ export function checkProviderOptions(where: string, options: object, protocolKey
   checkOptionValues(where, options as Record<string, unknown>);
 }
 
+/** What a protocol option must be: a primitive kind, a key source, a list of strings, or one of the listed values. */
+export type OptionKind = 'string' | 'boolean' | 'key' | 'string list' | readonly string[];
+
+/**
+ * Checks protocol-specific option values (undefined means "default" and is
+ * skipped): `requireApiKey: 'no'` would read as true, `compat: 'VLLM'` as the
+ * default, and a numeric `path` would fail inside URL building.
+ */
+export function checkOptionKinds(where: string, options: object, kinds: Readonly<Record<string, OptionKind>>): void {
+  const o = options as Record<string, unknown>;
+  for (const [key, kind] of Object.entries(kinds)) {
+    const v = o[key];
+    if (v === undefined) continue;
+    const ok =
+      kind === 'string'
+        ? typeof v === 'string'
+        : kind === 'boolean'
+          ? typeof v === 'boolean'
+          : kind === 'key'
+            ? typeof v === 'string' || typeof v === 'function'
+            : kind === 'string list'
+              ? Array.isArray(v) && v.every((x) => typeof x === 'string')
+              : typeof v === 'string' && kind.includes(v);
+    if (!ok) {
+      const expected =
+        kind === 'key'
+          ? 'a string or a function returning one'
+          : kind === 'string list'
+            ? 'a list of strings'
+            : kind === 'boolean'
+              ? 'true or false'
+              : kind === 'string'
+                ? 'a string'
+                : `one of ${kind.map((k) => `'${k}'`).join(', ')}`;
+      throw new DecisionError({ code: 'configuration', message: `${where}: ${key} must be ${expected}, got ${show(v)}` });
+    }
+  }
+}
+
 const MODALITIES: readonly Modality[] = ['text', 'json', 'image', 'audio', 'video', 'document'];
 const COUNT_LIMITS = ['maxQuestions', 'minChoiceOptions', 'maxChoiceOptions', 'minScoreLevels', 'maxScoreLevels'] as const;
 
@@ -463,10 +502,7 @@ function checkOptionValues(where: string, o: Record<string, unknown>): void {
   const bad = (what: string, value: unknown) =>
     new DecisionError({ code: 'configuration', message: `${where}: ${what}, got ${show(value)}` });
   const stringList = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
-  if (o['apiKey'] !== undefined && typeof o['apiKey'] !== 'string' && typeof o['apiKey'] !== 'function') {
-    throw bad('apiKey must be a string or a function returning one', o['apiKey']);
-  }
-  if (o['defaultModel'] !== undefined && typeof o['defaultModel'] !== 'string') throw bad('defaultModel must be a string', o['defaultModel']);
+  checkOptionKinds(where, o, { apiKey: 'key', defaultModel: 'string' });
   const headers = o['headers'];
   if (headers !== undefined && !(isRecord(headers) && Object.values(headers).every((v) => typeof v === 'string' || v === undefined))) {
     throw bad('headers must be an object of string values, e.g. { "x-tenant": "7" }', headers);

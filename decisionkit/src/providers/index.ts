@@ -1,4 +1,5 @@
 import { DecisionError } from '../core/errors.js';
+import { show } from '../core/options.js';
 import { createGeminiProvider, type GeminiProviderOptions } from './gemini.js';
 import { createOpenAIProvider, type OpenAIProviderOptions } from './openai.js';
 import {
@@ -52,6 +53,17 @@ export function createProvider(name: string, config: ProviderConfig): DecisionPr
       return createSystemOneProvider(name, options as SystemOneProviderOptions);
     default:
       if (typeof type === 'string' && Object.hasOwn(SYSTEM_ONE_PRESETS, type)) {
+        const preset = (options as { preset?: unknown }).preset;
+        if (preset !== undefined && preset !== type) {
+          // The type already names the preset; the other one would be silently ignored.
+          throw new DecisionError({
+            code: 'configuration',
+            message:
+              typeof preset === 'string'
+                ? `Provider "${name}": type '${type}' is itself a preset, so preset '${preset}' would be ignored; use { type: '${preset}' } (or { type: 'systemone', preset: '${preset}' })`
+                : `Provider "${name}": type '${type}' is itself a preset; leave out preset (got ${show(preset)})`,
+          });
+        }
         return createSystemOneProvider(name, { ...(options as SystemOneProviderOptions), preset: type as SystemOnePreset });
       }
       throw new DecisionError({

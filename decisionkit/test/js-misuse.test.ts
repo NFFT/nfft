@@ -171,6 +171,39 @@ describe('provider options', () => {
     expect(error.message).toMatch(message);
   });
 
+  // Protocol options of the wrong kind: 'no' reads as true, 'VLLM' as the default mode.
+  it.each([
+    [{ type: 'openai', compat: 'VLLM' }, /provider "p" \(openai\): compat must be one of 'openai', 'vllm', got "VLLM"/],
+    [{ type: 'openai', requireApiKey: 'false' }, /provider "p" \(openai\): requireApiKey must be true or false, got "false"/],
+    [{ type: 'openai', path: 5 }, /provider "p" \(openai\): path must be a string, got 5/],
+    [{ type: 'openai', organization: 5 }, /organization must be a string, got 5/],
+    [{ type: 'jev', requireApiKey: 'no' }, /provider "p" \(jev\): requireApiKey must be true or false, got "no"/],
+    [{ type: 'jev', imageMode: 'png' }, /imageMode must be one of 'assets', 'images-base64', 'images-data-url', 'none', got "png"/],
+    [{ type: 'jev', longContext: 'yes' }, /longContext must be true or false/],
+    [{ type: 'jev', requestIdHeaders: 'x-id' }, /requestIdHeaders must be a list of strings, got "x-id"/],
+    [{ type: 'gemini', apiVersion: 1 }, /provider "p" \(gemini\): apiVersion must be a string, got 1/],
+    [{ type: 'gemini', vertex: 'my-project' }, /vertex must be \{ project, location\?, accessToken \}, got "my-project"/],
+    [{ type: 'gemini', vertex: { project: 5, accessToken: 't' } }, /vertex: project must be a string, got 5/],
+    [{ type: 'gemini', vertex: { project: 'p' } }, /vertex\.accessToken is required/],
+    [{ type: 'gemini', vertex: { project: '', accessToken: 't' } }, /vertex\.project is required/],
+    [{ type: 'ollama', preset: 'jev' }, /type 'ollama' is itself a preset, so preset 'jev' would be ignored; use \{ type: 'jev' \}/],
+  ])('%j is a configuration error', (config, message) => {
+    const error = thrown(() => build({ providers: { p: { apiKey: 'k', ...config } }, route: ['p/m'] }));
+    expect(error.code).toBe('configuration');
+    expect(error.message).toMatch(message);
+  });
+
+  it('the valid spellings of those options pass', () => {
+    for (const config of [
+      { type: 'openai', compat: 'vllm', requireApiKey: false, path: '/v1/decisions' },
+      { type: 'jev', imageMode: 'none', longContext: true, requestIdHeaders: ['x-id'] },
+      { type: 'ollama', preset: 'ollama' },
+      { type: 'gemini', vertex: { project: 'p', location: 'us', accessToken: async () => 't' } },
+    ]) {
+      expect(() => build({ providers: { p: { apiKey: 'k', ...config } }, route: ['p/m'] })).not.toThrow();
+    }
+  });
+
   it('accepts Infinity as a limit and leaves out headers whose value is undefined', async () => {
     let seen: Headers | undefined;
     const client = createDecisionClient({

@@ -37,6 +37,7 @@ import {
   probabilityMap,
   tokenCount,
   wireIds,
+  checkOptionKinds,
   checkProviderOptions,
 } from './shared.js';
 import { keysOf } from '../core/options.js';
@@ -307,6 +308,13 @@ export function createSystemOneProvider(
   // A preset's own settings may be spread into the options (`...SYSTEM_ONE_PRESETS.ollama`):
   // those it does not take as options (`envKeyHosts`) are accepted and, as before, ignored.
   checkProviderOptions(`provider "${name}" (${options.preset ?? 'systemone'})`, options, SYSTEM_ONE_KEYS, ['envKeyHosts']);
+  checkOptionKinds(`provider "${name}" (${options.preset ?? 'systemone'})`, options, {
+    path: 'string',
+    imageMode: ['assets', 'images-base64', 'images-data-url', 'none'],
+    requireApiKey: 'boolean',
+    longContext: 'boolean',
+    requestIdHeaders: 'string list',
+  });
   let preset: SystemOnePresetConfig | undefined;
   if (options.preset !== undefined) {
     preset = Object.hasOwn(SYSTEM_ONE_PRESETS, options.preset) ? SYSTEM_ONE_PRESETS[options.preset] : undefined;
