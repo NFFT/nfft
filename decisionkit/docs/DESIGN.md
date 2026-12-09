@@ -96,8 +96,13 @@ only flags excess keys in object literals; configs built at runtime and
 JavaScript callers would otherwise lose a typo such as `baseURL` or
 `timeOutMs` to a silent default. The accepted keys are listed once per
 interface through `keysOf<T>()`, which fails to compile when a list and its
-interface disagree. Hook objects are often class instances, so only their
-`on…` functions are checked.
+interface disagree. The check must never reject what the library itself
+hands out: targets from events and `status()` (with `label`, `enabled`,
+`circuit`) are accepted as targets, and a preset spread into a System One
+config is accepted. Hook objects are often class instances with helpers of
+their own, so only functions named like a hook (`onX`, or a near miss such
+as `onsuccess`) are checked, prototype methods included. Call options put on
+the request object are pointed to the second argument of `decide()`.
 
 Provider names in routes are deliberately not checked at compile time: the
 type cannot tell a literal typo from a `string[]` read from config, and the

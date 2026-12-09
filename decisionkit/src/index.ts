@@ -80,6 +80,7 @@ export type {
 export { DEFAULT_RETRY_POLICY, type RetryPolicy } from './core/retry.js';
 export { DEFAULT_CIRCUIT_POLICY, type CircuitBreakerPolicy, type CircuitSnapshot, type CircuitState } from './core/circuit.js';
 export type { FetchLike } from './core/http.js';
+export type { OptionalFields } from './core/options.js';
 export type { Clock, RandomSource } from './core/runtime.js';
 
 export { createProvider, isDecisionProvider, PROVIDER_TYPES, type ProviderConfig, type ProviderType } from './providers/index.js';

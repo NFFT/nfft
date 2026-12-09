@@ -9,7 +9,7 @@ import {
 } from './core/errors.js';
 import { emit, type CallContext, type DecisionHooks, type HookErrorHandler, type TargetInfo } from './core/events.js';
 import type { FetchLike } from './core/http.js';
-import { checkOptionKeys, keysOf, type OptionalFields } from './core/options.js';
+import { checkOptionKeys, keysOf, suggest, type OptionalFields } from './core/options.js';
 import { resolveRetryPolicy, retryDelay, type RetryPolicy } from './core/retry.js';
 import { abortReason, makeTimeoutError, systemClock, type Clock, type RandomSource } from './core/runtime.js';
 import { finalizeAnswers } from './finalize.js';
@@ -211,7 +211,9 @@ export class DecisionClient<Refusals extends boolean = false> {
    */
   constructor(config: DecisionClientConfig<Refusals>) {
     if (typeof config !== 'object' || config === null) throw configError('config must be an object');
-    checkOptionKeys('config', config, CONFIG_KEYS);
+    checkOptionKeys('config', config, CONFIG_KEYS, {
+      advice: { fallbacks: "fallbacks follow the primary in `route`: route: ['primary', 'fallback']" },
+    });
     checkPolicyKeys('config', config);
     this.clock = config.clock ?? systemClock;
     this.random = config.random ?? Math.random;
@@ -287,7 +289,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     request: DecisionRequest<Q>,
     options: DecideOptions = {},
   ): Promise<DecisionResult<Q, AnswersFor<Q> | AnswersWithRefusalsFor<Q>>> {
-    const result = await this.execute(request.input, request.questions, options);
+    const result = await this.execute(request.input, request.questions, options, request);
     return result as unknown as DecisionResult<Q, AnswersFor<Q>>;
   }
 
@@ -462,7 +464,9 @@ export class DecisionClient<Refusals extends boolean = false> {
         );
       }
     }
-    checkOptionKeys('configure()', patch, PATCH_KEYS);
+    checkOptionKeys('configure()', patch, PATCH_KEYS, {
+      advice: { route: 'use setRoute()', fallbacks: 'use setFallbacks()', providers: 'use addProvider() / updateProvider()' },
+    });
     checkPolicyKeys('configure()', patch);
     const next: DecisionClientSettings = { ...this.settings };
     if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
@@ -481,8 +485,13 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Subscribes to routing events; returns an unsubscribe function. */
   on(hooks: DecisionHooks): () => void {
-    // Hooks objects are often class instances with fields of their own: only `on…` functions are checked.
-    checkOptionKeys('hooks', hooks, HOOK_KEYS, (key, value) => typeof value === 'function' && /^on/i.test(key));
+    // Hooks objects are often class instances with fields and helpers of their
+    // own: only functions named like a hook (`onX`, or a near miss of a hook
+    // name such as `onsuccess`) are checked, methods included.
+    checkOptionKeys('hooks', hooks, HOOK_KEYS, {
+      inherited: true,
+      applies: (key, value) => typeof value === 'function' && (/^on[A-Z]/.test(key) || (/^on/i.test(key) && suggest(key, HOOK_KEYS) !== undefined)),
+    });
     this.hooks.push(hooks);
     return () => {
       const i = this.hooks.indexOf(hooks);
@@ -640,6 +649,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     input: DecisionInput,
     questions: QuestionSet,
     options: DecideOptions,
+    request?: object,
   ): Promise<DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>> {
     options ??= {};
     const started = this.clock.now();
@@ -657,6 +667,8 @@ export class DecisionClient<Refusals extends boolean = false> {
     let prepared: Prepared;
     let targets: ResolvedTarget[];
     try {
+      // Call options put on the request by mistake would otherwise be lost.
+      checkOptionKeys('decide() request', request, REQUEST_KEYS, { advice: MISPLACED_CALL_OPTIONS });
       validateCallOptions(options);
       prepared = prepareRequest(input, questions);
       targets = this.resolveRouteOption(options.route);
@@ -1140,10 +1152,14 @@ export class DecisionClient<Refusals extends boolean = false> {
   }
 }
 
-/** Shorthand for `new DecisionClient(config)`. */
-export function createDecisionClient<Refusals extends boolean = false>(
-  config: DecisionClientConfig<Refusals>,
-): DecisionClient<Refusals> {
+/**
+ * Shorthand for `new DecisionClient(config)`. The first overload keeps
+ * `allowRefusals: undefined` (or `false`, or absent) typed as no refusals:
+ * inference alone would widen it to `boolean`.
+ */
+export function createDecisionClient(config: DecisionClientConfig<false>): DecisionClient<false>;
+export function createDecisionClient<Refusals extends boolean>(config: DecisionClientConfig<Refusals>): DecisionClient<Refusals>;
+export function createDecisionClient<Refusals extends boolean>(config: DecisionClientConfig<Refusals>): DecisionClient<Refusals> {
   return new DecisionClient<Refusals>(config);
 }
 
@@ -1438,6 +1454,8 @@ const CALL_KEYS = keysOf<DecideOptions>()([
   'requestId',
   'metadata',
 ]);
+const REQUEST_KEYS = keysOf<DecisionRequest<QuestionSet>>()(['input', 'questions']);
+const MISPLACED_CALL_OPTIONS = Object.fromEntries(CALL_KEYS.map((key) => [key, 'call options go in the second argument: decide(request, { ... })']));
 const RETRY_KEYS = keysOf<RetryPolicy>()(['maxRetries', 'initialDelayMs', 'maxDelayMs', 'multiplier', 'jitter', 'maxRetryAfterMs']);
 const CIRCUIT_KEYS = keysOf<CircuitBreakerPolicy>()(['enabled', 'failureThreshold', 'cooldownMs']);
 const HEDGE_KEYS = keysOf<HedgePolicy>()(['afterMs', 'maxParallel']);

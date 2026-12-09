@@ -26,7 +26,9 @@ import {
   probabilityMap,
   tokenCount,
   wireIds,
+  checkProviderOptions,
 } from './shared.js';
+import { checkOptionKeys, keysOf } from '../core/options.js';
 import type {
   BaseProviderOptions,
   DecisionProvider,
@@ -86,7 +88,12 @@ const BASE_LIMITS: ProviderLimits = {
 const WIRE_TYPE = { boolean: 'noul', choice: 'choice', score: 'score' } as const;
 
 /** Creates a provider for Google's Gemini Decisions API. */
+const GEMINI_KEYS = keysOf<Omit<GeminiProviderOptions, keyof BaseProviderOptions>>()(['apiVersion', 'vertex']);
+const VERTEX_KEYS = keysOf<NonNullable<GeminiProviderOptions['vertex']>>()(['project', 'location', 'accessToken']);
+
 export function createGeminiProvider(name: string, options: GeminiProviderOptions = {}): DecisionProvider {
+  checkProviderOptions(`provider "${name}" (gemini)`, options, GEMINI_KEYS);
+  checkOptionKeys(`provider "${name}": vertex`, options.vertex, VERTEX_KEYS);
   const limits = mergeLimits(BASE_LIMITS, options.limits);
   const vertex = options.vertex;
 

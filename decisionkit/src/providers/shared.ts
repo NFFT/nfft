@@ -2,8 +2,8 @@ import { DecisionError } from '../core/errors.js';
 import type { HttpResponse } from '../core/http.js';
 import { firstHeader, httpError, lowercaseHeaders, parseDurationMs, retryAfterFromHeaders } from '../core/http.js';
 import type { MediaPart } from '../types.js';
-import type { KeySource, ProviderLimits } from './types.js';
-import type { OptionalFields } from '../core/options.js';
+import type { BaseProviderOptions, KeySource, ProviderLimits } from './types.js';
+import { checkOptionKeys, keysOf, type OptionalFields } from '../core/options.js';
 
 // ---------------------------------------------------------------------------
 // Environment & credentials
@@ -407,4 +407,23 @@ export function wireIds(ids: readonly string[]): { toWire: Map<string, string>; 
 /** `"label: description"` when a description exists, for wires that only take strings. */
 export function labelWithDescription(label: string, description: string | undefined): string {
   return description ? `${label}: ${description}` : label;
+}
+
+// Option keys accepted at runtime (see checkOptionKeys); keysOf keeps them in step with the types.
+const BASE_OPTION_KEYS = keysOf<BaseProviderOptions>()(['baseUrl', 'apiKey', 'defaultModel', 'headers', 'limits']);
+const LIMIT_KEYS = keysOf<ProviderLimits>()([
+  'maxQuestions',
+  'minChoiceOptions',
+  'maxChoiceOptions',
+  'minScoreLevels',
+  'maxScoreLevels',
+  'modalities',
+  'mediaUrls',
+  'imageMimeTypes',
+]);
+
+/** Rejects unknown keys in a provider's options (and its `limits`), naming the provider. */
+export function checkProviderOptions(where: string, options: object, protocolKeys: readonly string[], ignore: readonly string[] = []): void {
+  checkOptionKeys(where, options, [...BASE_OPTION_KEYS, ...protocolKeys], { ignore });
+  checkOptionKeys(`${where}: limits`, (options as { limits?: unknown }).limits, LIMIT_KEYS);
 }

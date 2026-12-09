@@ -109,4 +109,9 @@ describe('respondWith', () => {
     first['yes'] = answer.boolean(0.99);
     expect(respond(prepared())['yes']).toEqual(answer.boolean(0.4));
   });
+
+  it('rejects a misspelled option, and undefined limits keep the defaults', () => {
+    expect(() => createMockProvider({ failure: ['server'] } as never)).toThrow(/createMockProvider\(\): unknown option "failure" \(did you mean "failures"\?\)/);
+    expect(createMockProvider({ limits: { maxQuestions: undefined } }).limits('m').maxQuestions).toBe(MOCK_LIMITS.maxQuestions);
+  });
 });

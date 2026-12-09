@@ -4,7 +4,16 @@
  * exactly the request the same config without those keys sends.
  */
 import { describe, expect, it } from 'vitest';
-import { PROVIDER_TYPES, createDecisionClient, q, type DecisionClientConfig, type DecideOptions, type ProviderConfig } from '../src/index.js';
+import {
+  PROVIDER_TYPES,
+  createDecisionClient,
+  q,
+  type DecisionClient,
+  type DecisionClientConfig,
+  type DecideOptions,
+  type ProviderConfig,
+} from '../src/index.js';
+import { createMockProvider } from '../src/testing.js';
 
 const OPTIONAL_KEYS: Record<string, readonly string[]> = {
   openai: ['baseUrl', 'apiKey', 'defaultModel', 'headers', 'limits', 'organization', 'project', 'path', 'requireApiKey', 'safetyIdentifier', 'promptCacheKey', 'compat'],
@@ -66,5 +75,27 @@ describe('types: configs built from optional env values compile under exactOptio
     const options = { retry: { maxRetries: undefined }, route: [{ provider: 'local', retry: { jitter: undefined } }] } satisfies DecideOptions;
     await expect(client.decide({ input: 'x', questions: { a: q.boolean('A?') } }, options)).rejects.toMatchObject({ code: 'all_targets_failed' });
     expect(client.status().settings.retry.maxRetries).toBe(2);
+  });
+});
+
+describe('types: allowRefusals: undefined means no refusals, like leaving it out', () => {
+  it('infers the client type from allowRefusals, with undefined as false', () => {
+    type Eq<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+    const providers = { a: createMockProvider() };
+    const either = Math.random() > 2;
+    const unset = createDecisionClient({ providers, allowRefusals: undefined });
+    const on = createDecisionClient({ providers, allowRefusals: true });
+    const off = createDecisionClient({ providers, allowRefusals: false });
+    const absent = createDecisionClient({ providers });
+    const dynamic = createDecisionClient({ providers, allowRefusals: either });
+    const checks: [
+      Eq<typeof unset, DecisionClient<false>>,
+      Eq<typeof on, DecisionClient<true>>,
+      Eq<typeof off, DecisionClient<false>>,
+      Eq<typeof absent, DecisionClient<false>>,
+      Eq<typeof dynamic, DecisionClient<boolean>>,
+    ] = [true, true, true, true, true];
+    expect(checks).toHaveLength(5);
+    expect(unset.status().settings.allowRefusals).toBe(false);
   });
 });

@@ -36,7 +36,9 @@ import {
   probabilityMap,
   tokenCount,
   wireIds,
+  checkProviderOptions,
 } from './shared.js';
+import { keysOf } from '../core/options.js';
 import type { OptionalFields } from '../core/options.js';
 import type {
   BaseProviderOptions,
@@ -268,10 +270,25 @@ const BASE_LIMITS: ProviderLimits = {
 };
 
 /** Creates a provider for any server speaking TypeSafe's System One protocol. */
+const SYSTEM_ONE_KEYS = [
+  ...keysOf<Omit<SystemOneProviderOptions, keyof BaseProviderOptions>>()([
+    'path',
+    'imageMode',
+    'requireApiKey',
+    'envKeys',
+    'longContext',
+    'requestIdHeaders',
+  ]),
+  'preset',
+];
+
 export function createSystemOneProvider(
   name: string,
   options: SystemOneProviderOptions & { preset?: SystemOnePreset },
 ): DecisionProvider {
+  // A preset's own settings may be spread into the options (`...SYSTEM_ONE_PRESETS.ollama`):
+  // those it does not take as options (`envKeyHosts`) are accepted and, as before, ignored.
+  checkProviderOptions(`provider "${name}" (${options.preset ?? 'systemone'})`, options, SYSTEM_ONE_KEYS, ['envKeyHosts']);
   let preset: SystemOnePresetConfig | undefined;
   if (options.preset !== undefined) {
     preset = Object.hasOwn(SYSTEM_ONE_PRESETS, options.preset) ? SYSTEM_ONE_PRESETS[options.preset] : undefined;

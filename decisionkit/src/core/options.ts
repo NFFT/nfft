@@ -17,6 +17,17 @@ export function keysOf<T>() {
   ): readonly string[] => keys;
 }
 
+export interface OptionKeyCheck {
+  /** Keys accepted and ignored (e.g. read-only fields of objects the library hands out). */
+  ignore?: readonly string[];
+  /** Limits the check to keys this accepts (e.g. only hook-like names on a hooks object). */
+  applies?: (key: string, value: unknown) => boolean;
+  /** Advice for specific unknown keys, shown instead of a "did you mean" hint. */
+  advice?: Readonly<Record<string, string>>;
+  /** Also checks functions inherited from class prototypes (hooks defined as methods). */
+  inherited?: boolean;
+}
+
 /**
  * Rejects option keys the library does not know. TypeScript catches these in
  * object literals, but not in objects built at runtime or in JavaScript,
@@ -24,26 +35,38 @@ export function keysOf<T>() {
  * ignored. Keys whose value is `undefined` are ignored like every
  * `undefined` option.
  */
-export function checkOptionKeys(
-  where: string,
-  value: unknown,
-  known: readonly string[],
-  /** Limits the check to keys this accepts (e.g. only `on…` functions on a hooks object). */
-  applies: (key: string, value: unknown) => boolean = () => true,
-): void {
+export function checkOptionKeys(where: string, value: unknown, known: readonly string[], check: OptionKeyCheck = {}): void {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
-  for (const [key, v] of Object.entries(value)) {
-    if (v === undefined || known.includes(key) || !applies(key, v)) continue;
-    const hint = suggest(key, known);
+  for (const [key, v] of ownAndInheritedEntries(value, check.inherited ?? false)) {
+    if (v === undefined || known.includes(key) || check.ignore?.includes(key)) continue;
+    if (check.applies && !check.applies(key, v)) continue;
+    const advice = check.advice?.[key];
+    const hint = advice ? ` (${advice})` : (h => (h ? ` (did you mean "${h}"?)` : ''))(suggest(key, known));
     throw new DecisionError({
       code: 'configuration',
-      message: `${where}: unknown option "${key}"${hint ? ` (did you mean "${hint}"?)` : ''}; known options: ${known.join(', ')}`,
+      message: `${where}: unknown option "${key}"${hint}; known options: ${known.join(', ')}`,
     });
   }
 }
 
+function ownAndInheritedEntries(value: object, inherited: boolean): [string, unknown][] {
+  const entries = Object.entries(value);
+  if (!inherited) return entries;
+  const seen = new Set(entries.map(([k]) => k));
+  for (let proto = Object.getPrototypeOf(value); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor' || seen.has(key)) continue;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+      if (typeof descriptor?.value !== 'function') continue; // methods only; never run getters
+      seen.add(key);
+      entries.push([key, descriptor.value]);
+    }
+  }
+  return entries;
+}
+
 /** The known key closest to a misspelled one: the same letters in another case, or a few edits away. */
-function suggest(key: string, known: readonly string[]): string | undefined {
+export function suggest(key: string, known: readonly string[]): string | undefined {
   const lower = key.toLowerCase();
   const sameCase = known.find((k) => k.toLowerCase() === lower);
   if (sameCase) return sameCase;

@@ -11,7 +11,9 @@
  * const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'] });
  */
 import { DecisionError, type DecisionErrorCode } from './core/errors.js';
+import { checkOptionKeys, keysOf, type OptionalFields } from './core/options.js';
 import { abortReason } from './core/runtime.js';
+import { mergeLimits } from './providers/shared.js';
 import { prepareRequest } from './questions.js';
 import type { QuestionSet } from './types.js';
 import type {
@@ -119,22 +121,24 @@ export interface MockCall {
 export type MockFailure = DecisionError | DecisionErrorCode;
 
 export interface MockProviderOptions {
-  name?: string;
-  defaultModel?: string;
-  limits?: Partial<ProviderLimits>;
+  name?: string | undefined;
+  defaultModel?: string | undefined;
+  limits?: OptionalFields<ProviderLimits> | undefined;
   /**
    * Produces answers. Return a map of raw answers keyed by question id
    * (omitted questions get deterministic defaults), or a full
    * ProviderResponse, which is returned verbatim.
    */
-  respond?: (
-    request: PreparedRequest,
-    ctx: ProviderCallContext,
-  ) => Record<string, ProviderAnswer> | ProviderResponse | Promise<Record<string, ProviderAnswer> | ProviderResponse>;
+  respond?:
+    | ((
+        request: PreparedRequest,
+        ctx: ProviderCallContext,
+      ) => Record<string, ProviderAnswer> | ProviderResponse | Promise<Record<string, ProviderAnswer> | ProviderResponse>)
+    | undefined;
   /** Thrown on successive calls (one per call) before `respond` is used. */
-  failures?: readonly MockFailure[];
+  failures?: readonly MockFailure[] | undefined;
   /** Simulated latency; honours the abort signal. Uses real timers. */
-  latencyMs?: number;
+  latencyMs?: number | undefined;
 }
 
 export interface MockProvider extends DecisionProvider {
@@ -164,11 +168,14 @@ export function defaultAnswers(request: PreparedRequest): Record<string, Provide
   return out;
 }
 
+const MOCK_OPTION_KEYS = keysOf<MockProviderOptions>()(['name', 'defaultModel', 'limits', 'respond', 'failures', 'latencyMs']);
+
 export function createMockProvider(options: MockProviderOptions = {}): MockProvider {
   const queue: MockFailure[] = [...(options.failures ?? [])];
   const calls: MockCall[] = [];
   const name = options.name ?? 'mock';
-  const limits: ProviderLimits = { ...MOCK_LIMITS, ...options.limits };
+  checkOptionKeys('createMockProvider()', options, MOCK_OPTION_KEYS);
+  const limits = mergeLimits(MOCK_LIMITS, options.limits);
 
   return {
     name,
