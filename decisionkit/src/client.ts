@@ -881,6 +881,8 @@ export class DecisionClient<Refusals extends boolean = false> {
     // cancellation must name the target that ran, even after updateProvider or
     // removeProvider changed what the route's entry resolves to now.
     const launched = new Map<number, TargetInfo>();
+    // Gives a cancelled target's circuit permit back at once (not after decide() returned).
+    const releases = new Map<number, () => void>();
 
     const launch = (): void => {
       if (nextIndex >= targets.length) return;
@@ -905,6 +907,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         deadlineAt,
         inflight,
         call,
+        onPermit: (release) => releases.set(index, release),
       })
         // runTarget is not supposed to throw; if it does (a bug, or a custom
         // provider misbehaving in an unguarded spot) treat it as a target failure.
@@ -930,6 +933,7 @@ export class DecisionClient<Refusals extends boolean = false> {
         inflight.delete(record);
       }
       for (const i of cancelled) {
+        releases.get(i)?.();
         running.get(i)!.abort.abort(error);
         running.delete(i);
       }
@@ -1139,6 +1143,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       const snap = breaker.snapshot();
       return skip('circuit_open', `circuit for ${label} is open${snap.retryAt !== undefined ? ` until t=${snap.retryAt}` : ''}`);
     }
+    run.onPermit?.(() => breaker.release(permit));
 
     const targetAbort = new AbortController();
     const linked = anySignal([run.signal, targetAbort.signal]);
@@ -1364,6 +1369,8 @@ interface TargetRun {
   maxConcurrentChunks: number;
   /** Clock time of the overall deadline, if any. */
   deadlineAt: number | undefined;
+  /** Receives a way to give the target's circuit permit back at once when the engine cancels it. */
+  onPermit?: (release: () => void) => void;
   inflight: Map<AttemptRecord, number>;
   call: CallContext;
 }

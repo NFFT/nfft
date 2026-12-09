@@ -481,7 +481,8 @@ Every failure is a `DecisionError` with a stable `code`:
 | `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
 
 OpenAI's `x-should-retry` response header, when present, overrides the
-table's retry decision for that response. A 2xx body that carries an error
+table's retry decision for that response (not the circuit breaker's: a 503
+still counts as a failure of the target). A 2xx body that carries an error
 object instead of answers (some gateways report billing and upstream
 failures this way) is classified by its `error.code` when that is an HTTP
 status (`{ error: { code: 402 } }` → `quota_exceeded`), keeping the

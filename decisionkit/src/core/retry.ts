@@ -69,14 +69,20 @@ export function retryDelay(
     if (error.retryAfterMs > policy.maxRetryAfterMs) return undefined;
     return Math.max(0, error.retryAfterMs);
   }
-  const exp = Math.min(policy.maxDelayMs, policy.initialDelayMs * policy.multiplier ** retryIndex);
+  // 0 × Infinity (an overflowing power, or no cap with random() = 0) is NaN,
+  // which would slip past the deadline check: such a delay is 0.
+  const exp = orZero(Math.min(policy.maxDelayMs, policy.initialDelayMs * policy.multiplier ** retryIndex));
   switch (policy.jitter) {
     case 'none':
       return exp;
     case 'equal':
-      return exp / 2 + random() * (exp / 2);
+      return orZero(exp / 2 + random() * (exp / 2));
     case 'full':
     default:
-      return random() * exp;
+      return orZero(random() * exp);
   }
+}
+
+function orZero(ms: number): number {
+  return Number.isNaN(ms) ? 0 : ms;
 }
