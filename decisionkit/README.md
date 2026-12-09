@@ -500,7 +500,7 @@ const off = decisions.on({
   onFallback: (e) => metrics.inc('decision_fallback', { from: e.from.label, to: e.to.label, code: e.error.code }),
   onEscalate: (e) => {},
   onHedge: (e) => {},                  // { from: [still running], to } — started in parallel
-  onSuccess: (e) => {},                // target, attempt, durationMs, totalDurationMs
+  onSuccess: (e) => {},                // target, attempt, durationMs, totalDurationMs, usage, escalated, hedged
   onFailure: (e) => {},
 });
 ```

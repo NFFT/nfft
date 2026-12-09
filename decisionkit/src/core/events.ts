@@ -1,4 +1,5 @@
 import type { DecisionError } from './errors.js';
+import type { Usage } from '../types.js';
 
 /** Identifies one (provider, model) pair in a route. */
 export interface TargetInfo {
@@ -70,6 +71,12 @@ export interface SuccessEvent extends CallContext {
   targetIndex: number;
   durationMs: number;
   totalDurationMs: number;
+  /** Token usage of the answer returned, as reported by the provider (fields may be absent). */
+  usage: Usage;
+  /** Whether an unsure answer asked another target for a second opinion. */
+  escalated: boolean;
+  /** Whether a slow target got a parallel hedge. */
+  hedged: boolean;
 }
 
 export interface FailureEvent extends CallContext {

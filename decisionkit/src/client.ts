@@ -880,6 +880,9 @@ export class DecisionClient<Refusals extends boolean = false> {
         targetIndex: index,
         durationMs,
         totalDurationMs: final.durationMs,
+        usage: final.usage,
+        escalated: final.escalated,
+        hedged: final.hedged,
       });
       return final;
     };

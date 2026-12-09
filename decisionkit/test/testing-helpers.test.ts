@@ -162,3 +162,23 @@ describe('ManualClock from decisionkit/testing (README "Testing your code")', ()
     expect(answers.t.selected).toEqual(['a', 'b']);
   });
 });
+
+describe('onSuccess carries what metrics need', () => {
+  it('usage of the answer returned, and whether the call escalated or hedged', async () => {
+    const events: unknown[] = [];
+    const unsure = createMockProvider({
+      respond: () => ({ answers: { a: answer.boolean(0.55) }, raw: {}, usage: { inputTokens: 10, outputTokens: 1 } }),
+    });
+    const sure = createMockProvider({
+      respond: () => ({ answers: { a: answer.boolean(0.99) }, raw: {}, usage: { inputTokens: 12, totalTokens: 13 } }),
+    });
+    const client = createDecisionClient({
+      providers: { unsure, sure },
+      route: ['unsure', 'sure'],
+      escalate: { minConfidence: 0.9 },
+      hooks: { onSuccess: (e) => events.push({ target: e.target.label, usage: e.usage, escalated: e.escalated, hedged: e.hedged }) },
+    });
+    await client.decide({ input: 'x', questions: { a: q.boolean('?') } });
+    expect(events).toEqual([{ target: 'sure/mock-model', usage: { inputTokens: 12, totalTokens: 13 }, escalated: true, hedged: false }]);
+  });
+});
