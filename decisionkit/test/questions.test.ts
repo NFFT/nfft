@@ -467,6 +467,59 @@ describe('chunkQuestions', () => {
     for (const chunk of chunks) expect(chunk.input).toBe(prepared.request.input);
   });
 
+  it('property: chunks preserve order, respect the limit, keep fitting multi groups whole, and close only when full', () => {
+    let seed = 7; // mulberry32: well-mixed low bits, unlike a plain LCG
+    const rand = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    for (let run = 0; run < 500; run++) {
+      const set: QuestionSet = {};
+      const groupOf = new Map<string, string>(); // prepared id → its question id
+      const count = 1 + rand(12);
+      for (let i = 0; i < count; i++) {
+        const id = `q${i}`;
+        const options = Array.from({ length: 2 + rand(6) }, (_, k) => `o${k}`);
+        set[id] = rand(2) ? q.multi('m?', options) : q.boolean('b?');
+      }
+      const prepared = prepareRequest('x', set);
+      for (const item of prepared.plan) {
+        if (item.type === 'multi') for (const [sub] of item.parts) groupOf.set(sub, item.id);
+        else groupOf.set(item.id, item.id);
+      }
+      const all = prepared.request.questions.map(([id]) => id);
+      const groupSize = (id: string) => all.filter((x) => groupOf.get(x) === groupOf.get(id)).length;
+      const max = 1 + rand(8);
+      const chunks = idsOf(chunkQuestions(prepared, max));
+      const context = JSON.stringify({ run, max, chunks });
+
+      expect(chunks.flat(), context).toEqual(all);
+      for (const chunk of chunks) {
+        expect(chunk.length, context).toBeGreaterThan(0);
+        expect(chunk.length, context).toBeLessThanOrEqual(max);
+      }
+      // A group that fits in one chunk is never split.
+      for (const id of all) {
+        if (groupSize(id) > max) continue;
+        const holding = chunks.filter((c) => c.some((x) => groupOf.get(x) === groupOf.get(id)));
+        expect(holding, context).toHaveLength(1);
+      }
+      // A chunk is closed only when the next whole group would not fit in it.
+      for (let i = 0; i + 1 < chunks.length; i++) {
+        const next = chunks[i + 1]![0]!;
+        const nextGroupStartsHere = all.indexOf(next) === all.findIndex((x) => groupOf.get(x) === groupOf.get(next));
+        if (nextGroupStartsHere && groupSize(next) <= max) {
+          expect(chunks[i]!.length + groupSize(next), context).toBeGreaterThan(max);
+        } else if (nextGroupStartsHere) {
+          // A group that must be split anyway first fills the open chunk.
+          expect(chunks[i]!.length, context).toBe(max);
+        }
+      }
+    }
+  });
+
   it('splits into single questions when the limit is 1', () => {
     const prepared = prepareRequest('x', { a: q.boolean('a?'), m: q.multi('m?', ['x', 'y']) });
     expect(idsOf(chunkQuestions(prepared, 1))).toEqual([['a'], ['m[0]'], ['m[1]']]);
