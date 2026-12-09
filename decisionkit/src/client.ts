@@ -469,7 +469,8 @@ export class DecisionClient<Refusals extends boolean = false> {
       }
     }
     checkOptionKeys('configure()', patch, PATCH_KEYS, {
-      advice: { route: 'use setRoute()', fallbacks: 'use setFallbacks()', providers: 'use addProvider() / updateProvider()' },
+      // route, providers, … are rejected above with their dedicated methods named.
+      advice: { fallbacks: 'use setFallbacks()' },
     });
     checkShapes('configure()', patch);
     checkPolicyKeys('configure()', patch);
