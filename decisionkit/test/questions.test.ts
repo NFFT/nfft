@@ -383,6 +383,14 @@ describe('checkLimits', () => {
       expect(check(image({ url: 'DATA:image/jpeg;base64,/9j/4AAQ' }), { ...pngJpeg, mediaUrls: false })).toBeUndefined();
     });
 
+    it('a URL that merely contains "data:" is a URL, not inline data', () => {
+      expect(check(image({ url: 'https://cdn.example/data:image/png' }), { mediaUrls: false })).toBe(
+        'image input by URL is not supported (send inline data)',
+      );
+      // Nor does its path name a MIME type: the provider fetches and checks it.
+      expect(check(image({ url: 'https://cdn.example/data:image/gif' }), { ...pngJpeg, mediaUrls: true })).toBeUndefined();
+    });
+
     it('prefers the explicit mimeType over the data: URL', () => {
       expect(check(image({ data: 'data:image/webp;base64,UklGR', mimeType: 'image/png' }), pngJpeg)).toBeUndefined();
     });
