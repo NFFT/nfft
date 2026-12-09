@@ -370,16 +370,16 @@ describe('providers that ignore their abort signal', () => {
     unhandled.length = 0;
   });
 
-  /** A provider that is busy (advancing the auto-advancing clock synchronously) before it settles. */
+  /** A provider that works for `ms` of virtual time, ignoring its abort signal, then settles. */
   function busy(clock: ManualClock, ms: number, settle: () => ProviderResponse): DecisionProvider {
     return {
       name: 'busy',
       protocol: 'custom',
       defaultModel: 'v1',
       limits: () => MOCK_LIMITS,
-      decide() {
-        void clock.sleep(ms); // no signal: this provider ignores cancellation
-        return Promise.resolve().then(settle);
+      async decide() {
+        await clock.sleep(ms); // no signal: this provider ignores cancellation
+        return settle();
       },
     };
   }

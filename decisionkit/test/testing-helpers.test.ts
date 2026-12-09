@@ -225,7 +225,9 @@ describe('respondWith value checks', () => {
   });
 
   it('an option given as undefined is left out', () => {
-    const out = respondWith(questions, { t: { a: 0.9, b: undefined }, m: { x: undefined, y: 0.7 } })({} as never);
+    const out = respondWith(questions, { t: { a: 0.9, b: undefined }, m: { x: undefined, y: 0.7 } })({
+      questions: [['t'], ['m[0]'], ['m[1]']],
+    } as never);
     expect(out['t']).toEqual({ type: 'choice', probabilities: { a: 0.9 } });
     expect(out['m[0]']).toEqual({ type: 'boolean', probability: 0 });
     expect(out['m[1]']).toEqual({ type: 'boolean', probability: 0.7 });

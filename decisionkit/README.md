@@ -591,11 +591,14 @@ const { answers, provider } = await client.decide({ input: 'WIN A PRIZE', questi
 ```
 
 `ManualClock` is a virtual clock for the client's `clock` option. By default
-every `sleep` (retry backoff, the mock's `latencyMs`) completes at once and
-moves virtual time forward, firing the timers that fall due on the way.
-Timers (attempt timeouts, hedge delays, the call's deadline) never fire on
-their own: with mocks that answer instantly, a hedge is never started.
-`new ManualClock(false)` holds sleeps too, and the test drives time with
+it moves time itself whenever something sleeps (retry backoff, the mock's
+`latencyMs`) and nothing else can run: it jumps to the earliest pending sleep,
+firing the timers that fall due on the way. Sleeps cost no real time but
+otherwise behave as in real time: parallel calls and chunks sleep at the same
+time, and an attempt timeout, hedge delay or deadline that falls due first
+fires first (cutting the sleep short). Timers alone never move time: with
+mocks that answer instantly, a hedge is never started.
+`new ManualClock(false)` moves time only when the test calls
 `await clock.advance(ms)`, for testing attempt timeouts, deadlines, hedging
 and circuit cooldowns step by step. Your own `Clock` needs `now()`,
 `sleep(ms, signal)` and `setTimer(fn, ms)` returning a cancel function; the
@@ -631,8 +634,13 @@ createMockProvider({
 Questions you leave out get deterministic defaults (booleans 0.8, the first
 option, the highest level, every `multi` option at 0.8 so all are selected).
 They all lean one way, so script every question a test's assertions depend on.
-The raw form (`respond: () => ({ … })`) does not check question ids, so a
-typo there silently falls back to the default; `respondWith` does check them. Any value may also be a raw answer from `answer`
+The raw form (`respond: () => ({ … })`) may answer ids a request does not ask
+(one function can serve several calls). It still catches the two silent
+mistakes: a `multi` answered under its own id (it is asked per option, as
+`'topics[0]'`, …) and a near-miss of an id the request asks and the answers
+leave out (`spma` for `spam`). Those throw, and are also raised as an uncaught
+error, so a fallback target cannot hide them; `respondWith` catches typos at
+compile time. Any value may also be a raw answer from `answer`
 (also exported by `decisionkit/testing`), e.g. `answer.refusal('policy')` to test
 refusal handling. A `respond` function may instead return a full
 `ProviderResponse` (`{ answers, raw }`, optionally `model`, `usage`, …), which is passed through

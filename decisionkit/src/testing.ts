@@ -105,7 +105,8 @@ export function respondWith<const Q extends QuestionSet>(
       out[id] = answer.score([...(value as number[])]);
     }
   }
-  return () => ({ ...out });
+  // Only the ids this (possibly chunked) request asks.
+  return (request) => Object.fromEntries(request.questions.flatMap(([id]) => (Object.hasOwn(out, id) ? [[id, out[id]!]] : [])));
 }
 
 function isProviderAnswer(value: unknown): value is ProviderAnswer {
@@ -248,6 +249,7 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
       const produced = options.respond ? await options.respond(request, ctx) : {};
       // A full ProviderResponse is returned verbatim (lets tests simulate missing answers).
       if (isResponse(produced)) return produced;
+      checkProduced(name, request, produced);
       const answers = { ...defaultAnswers(request), ...produced };
       return { answers, raw: answers, model: ctx.model };
     },
@@ -271,6 +273,34 @@ function checkFailures(where: string, failures: readonly unknown[]): MockFailure
   return failures as MockFailure[];
 }
 
+/**
+ * Catches the `respond` mistakes that would otherwise pass silently: a `multi`
+ * question answered under its own id (it is asked per option), and a near-miss
+ * of a question id this request asks and the answers leave out. Other unknown
+ * ids are allowed: one `respond` may serve calls asking different questions.
+ * The error is also raised uncaught, so a fallback target cannot hide it.
+ */
+function checkProduced(name: string, request: PreparedRequest, produced: Record<string, ProviderAnswer>): void {
+  const asked = request.questions.map(([id]) => id);
+  for (const id of Object.keys(produced)) {
+    if (asked.includes(id)) continue;
+    const parts = asked.filter((a) => a.startsWith(`${id}[`));
+    const unanswered = asked.filter((a) => !Object.hasOwn(produced, a));
+    const near = suggest(id, unanswered);
+    const problem = parts.length
+      ? `"${id}" is a multi question, which is asked per option: answer ${parts.map((p) => `"${p}"`).join(', ')} with answer.boolean(p), or use respondWith(), which takes { option: p }`
+      : near
+        ? `answers "${id}", which this request does not ask; did you mean "${near}"? (respondWith() catches this at compile time)`
+        : undefined;
+    if (problem === undefined) continue;
+    const error = new DecisionError({ code: 'configuration', message: `mock "${name}": respond() ${problem}` });
+    queueMicrotask(() => {
+      throw error;
+    });
+    throw error;
+  }
+}
+
 function isResponse(value: unknown): value is ProviderResponse {
   return typeof value === 'object' && value !== null && 'answers' in value && 'raw' in value;
 }
@@ -283,23 +313,36 @@ interface Timer {
   at: number;
   seq: number;
   fn: () => void;
+  /** A sleep's own timer: what the auto-advancing driver waits for. */
+  sleep?: true;
+}
+
+/** Durations: NaN or a non-number would poison `now()`; a negative one means 0. */
+function checkDuration(where: string, ms: number): number {
+  if (typeof ms !== 'number' || Number.isNaN(ms)) throw new RangeError(`ManualClock.${where}: expected a number of milliseconds, got ${show(ms)}`);
+  return Math.max(0, ms);
 }
 
 /**
  * A virtual clock for deterministic tests: pass it as the client's `clock`.
- * Time only moves when the test calls `advance()` or when a `sleep()` is
- * auto-advanced (the default: backoff and mock latency then cost no real
- * time). Every requested sleep is recorded in `sleeps`, so tests can assert
- * on backoff. With `new ManualClock(false)` sleeps wait for `advance()`,
- * for tests of timeouts, hedging and cooldowns. Starts at 1_000_000 ms.
+ * Time only moves when the test calls `advance()` or, by default, when
+ * something sleeps (backoff, mock latency) and nothing else can run: the
+ * clock then jumps to the earliest pending sleep, firing the timers that
+ * fall due on the way. So sleeps cost no real time, overlapping sleeps
+ * overlap, and a timeout or abort cuts a sleep short, as in real time.
+ * Timers alone (a hedge delay, a timeout with nothing sleeping) never make
+ * time move. Every requested sleep is recorded in `sleeps`. With
+ * `new ManualClock(false)` time moves only on `advance()`, for stepping
+ * through timeouts, hedging and cooldowns. Starts at 1_000_000 ms.
  */
 export class ManualClock implements Clock {
   private time = 1_000_000; // not 0, so "now - started" mistakes show up as wrong durations
   private seq = 0;
   private timers: Timer[] = [];
+  private driving = false;
   readonly sleeps: number[] = [];
 
-  /** When true, sleep() resolves immediately and moves virtual time forward. */
+  /** When true, time jumps to the earliest pending sleep whenever everything else is idle. */
   constructor(public autoAdvanceSleeps = true) {}
 
   now(): number {
@@ -307,44 +350,76 @@ export class ManualClock implements Clock {
   }
 
   sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    const delay = checkDuration('sleep', ms);
     this.sleeps.push(ms);
     if (signal?.aborted) return Promise.reject(abortReason(signal));
-    if (this.autoAdvanceSleeps) {
-      this.advanceSync(ms);
-      return Promise.resolve();
-    }
-    return new Promise((resolve, reject) => {
-      const cancel = this.setTimer(() => {
-        signal?.removeEventListener('abort', onAbort);
-        resolve();
-      }, ms);
+    const done = new Promise<void>((resolve, reject) => {
+      const cancel = this.schedule(
+        () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        delay,
+        true,
+      );
       const onAbort = (): void => {
         cancel();
         reject(abortReason(signal!));
       };
       signal?.addEventListener('abort', onAbort, { once: true });
     });
+    if (this.autoAdvanceSleeps && delay !== Infinity) void this.drive();
+    return done;
   }
 
   setTimer(fn: () => void, ms: number): () => void {
+    return this.schedule(fn, checkDuration('setTimer', ms), false);
+  }
+
+  private schedule(fn: () => void, ms: number, sleep: boolean): () => void {
     if (ms === Infinity) return () => {};
-    const timer: Timer = { at: this.time + Math.max(0, ms), seq: this.seq++, fn };
+    const timer: Timer = { at: this.time + ms, seq: this.seq++, fn, ...(sleep && { sleep: true as const }) };
     this.timers.push(timer);
     return () => {
       this.timers = this.timers.filter((t) => t !== timer);
     };
   }
 
+  /**
+   * Auto-advance: while a sleep is pending, let everything else settle, then
+   * fire the next timer due no later than the earliest sleep. One timer at a
+   * time, so a timeout that cancels a sleep stops the jump at the timeout.
+   */
+  private async drive(): Promise<void> {
+    if (this.driving) return;
+    this.driving = true;
+    try {
+      for (;;) {
+        await flushMicrotasks();
+        let wake: number | undefined;
+        for (const t of this.timers) if (t.sleep && (wake === undefined || t.at < wake)) wake = t.at;
+        if (wake === undefined) break;
+        this.fire(this.nextDue(wake)!);
+      }
+    } finally {
+      this.driving = false;
+    }
+  }
+
+  private fire(timer: Timer): void {
+    this.time = Math.max(this.time, timer.at);
+    this.timers = this.timers.filter((t) => t !== timer);
+    timer.fn();
+  }
+
   /** Advances virtual time, firing due timers in order, flushing microtasks between them. */
   async advance(ms: number): Promise<void> {
-    const target = this.time + ms;
+    const target = this.time + checkDuration('advance', ms);
     for (;;) {
       await flushMicrotasks();
       const next = this.nextDue(target);
       if (!next) break;
-      this.time = next.at;
-      this.timers = this.timers.filter((t) => t !== next);
-      next.fn();
+      this.fire(next);
     }
     // Auto-advanced sleeps may already have moved time past the target.
     this.time = Math.max(this.time, target);
@@ -356,18 +431,6 @@ export class ManualClock implements Clock {
     return this.timers.length;
   }
 
-  private advanceSync(ms: number): void {
-    const target = this.time + ms;
-    for (;;) {
-      const next = this.nextDue(target);
-      if (!next) break;
-      this.time = next.at;
-      this.timers = this.timers.filter((t) => t !== next);
-      next.fn();
-    }
-    this.time = target;
-  }
-
   private nextDue(limit: number): Timer | undefined {
     let best: Timer | undefined;
     for (const t of this.timers) {
@@ -377,8 +440,17 @@ export class ManualClock implements Clock {
   }
 }
 
+// Captured at load, so a test runner's fake timers (vi.useFakeTimers) cannot
+// stall ManualClock.advance() and flushMicrotasks().
+const realTurn: (fn: () => void) => unknown = (() => {
+  const g = globalThis as { setImmediate?: (fn: () => void) => unknown; setTimeout: (fn: () => void, ms: number) => unknown };
+  const immediate = g.setImmediate;
+  const timeout = g.setTimeout;
+  return immediate ? (fn: () => void) => immediate(fn) : (fn: () => void) => timeout(fn, 0);
+})();
+
 /** Lets all pending promise chains settle (a macrotask turn drains the microtask queue). */
 export async function flushMicrotasks(rounds = 3): Promise<void> {
-  const turn = (globalThis as { setImmediate?: (fn: () => void) => unknown }).setImmediate ?? ((fn: () => void) => setTimeout(fn, 0));
+  const turn = realTurn;
   for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => turn(resolve));
 }
