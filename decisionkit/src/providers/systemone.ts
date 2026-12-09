@@ -474,7 +474,10 @@ function buildInput(
   const placeholder = placeholderFactory(request, ctx);
 
   for (const part of request.input) {
-    if (part.type === 'text') elements.push(part.text);
+    // A blank text part adds nothing, and as the whole state it would be rejected.
+    if (part.type === 'text') {
+      if (part.text.trim() !== '') elements.push(part.text);
+    }
     else if (part.type === 'json') elements.push(part.data === undefined ? null : part.data);
     else if (part.type === 'image' && mode !== 'none') {
       if (mode === 'assets') {
@@ -491,9 +494,15 @@ function buildInput(
 
   let state: unknown;
   if (elements.length === 0) state = IMAGE_ONLY_STATE;
-  else if (elements.length === 1) state = elements[0] === null ? 'null' : elements[0];
+  // `state` is a non-empty string, an object or an array: a lone JSON scalar
+  // (null, 42, true, "") is sent as its JSON text.
+  else if (elements.length === 1) state = isStateValue(elements[0]) ? elements[0] : JSON.stringify(elements[0]);
   else state = elements;
   return { state, media };
+}
+
+function isStateValue(value: unknown): boolean {
+  return (typeof value === 'string' && value !== '') || (typeof value === 'object' && value !== null);
 }
 
 /** Yields `<image-1>`, `<image-2>`, …, switching the stem if the request text already contains it. */

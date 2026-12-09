@@ -167,7 +167,7 @@ await decisions.decide({
 | Part | Gemini | OpenAI | Jev / OpenRouter | Local System One servers |
 |---|---|---|---|---|
 | `text` | ✓ | ✓ | ✓ | ✓ |
-| `json` | as JSON text | `input_json` (objects) | native `state` | native `state` |
+| `json` | as JSON text | `input_json` (objects within 32 levels, 10,000 values, 256 KiB; otherwise text) | native `state` (a lone scalar as its JSON text) | native `state` (same) |
 | `image` | inline or URL | inline or URL | PNG/JPEG inline (`assets`) | Ollama, llama.cpp, LM Studio, vLLM, SGLang |
 | `audio`, `video`, `document` | ✓ | – | – | – |
 

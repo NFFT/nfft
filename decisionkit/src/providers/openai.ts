@@ -126,6 +126,16 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
     requireApiKey: 'boolean',
     compat: ['openai', 'vllm'],
   });
+  // Longer values make every request a 400 (the schema's maxLength).
+  for (const [key, max] of [['safetyIdentifier', 128], ['promptCacheKey', 64]] as const) {
+    const value = options[key];
+    if (value !== undefined && value.length > max) {
+      throw new DecisionError({
+        code: 'configuration',
+        message: `provider "${name}" (openai): ${key} must be at most ${max} characters, got ${value.length}`,
+      });
+    }
+  }
   const compat = options.compat ?? 'openai';
   const limits = mergeLimits(compat === 'vllm' ? VLLM_LIMITS : DEFAULT_LIMITS, options.limits);
   // An explicit path is taken as given; the default is merged with a base that already ends with it.
@@ -247,7 +257,11 @@ function encodePart(part: InputPart, warnings: string[], ctx: EncodeCtx): Record
       // vLLM / LM Studio accept only input_text content parts.
       if (ctx.compat === 'vllm') return { type: 'input_text', text: serializeJson(part.data, ctx) };
       if (isJsonObject(part.data) || (Array.isArray(part.data) && part.data.every(isJsonObject))) {
-        return { type: 'input_json', data: part.data };
+        const text = serializeJson(part.data, ctx);
+        const tooBig = exceedsJsonLimits(part.data, text);
+        if (!tooBig) return { type: 'input_json', data: part.data };
+        warnings.push(`input_json is limited to ${tooBig}; sent JSON input as text.`);
+        return { type: 'input_text', text };
       }
       warnings.push('input_json only accepts an object or an array of objects; sent JSON input as text.');
       return { type: 'input_text', text: serializeJson(part.data, ctx) };
@@ -269,7 +283,8 @@ function encodePart(part: InputPart, warnings: string[], ctx: EncodeCtx): Record
           model,
         });
       }
-      return { type: 'input_image', image_url: url };
+      // The schema's pattern is case-sensitive: `HTTPS://…` would be a 400.
+      return { type: 'input_image', image_url: url.replace(/^[a-z]+:/i, (scheme) => scheme.toLowerCase()) };
     }
     default:
       throw new DecisionError({
@@ -279,6 +294,34 @@ function encodePart(part: InputPart, warnings: string[], ctx: EncodeCtx): Record
         model,
       });
   }
+}
+
+const JSON_MAX_DEPTH = 32;
+const JSON_MAX_VALUES = 10_000;
+const JSON_MAX_BYTES = 256 * 1024;
+
+/**
+ * `input_json` takes at most 32 container levels, 10,000 values and 256 KiB
+ * of compact UTF-8 JSON; beyond that the request is a 400, while the same data
+ * as `input_text` is accepted. Returns the limit exceeded, if any.
+ */
+function exceedsJsonLimits(data: unknown, compact: string): string | undefined {
+  if (compact.length > JSON_MAX_BYTES || new TextEncoder().encode(compact).length > JSON_MAX_BYTES) return '256 KiB';
+  let values = 0;
+  let tooDeep = false;
+  const walk = (value: unknown, depth: number): void => {
+    if (tooDeep || values > JSON_MAX_VALUES) return;
+    values++;
+    if (typeof value !== 'object' || value === null) return;
+    if (depth > JSON_MAX_DEPTH) {
+      tooDeep = true;
+      return;
+    }
+    for (const child of Array.isArray(value) ? value : Object.values(value)) walk(child, depth + 1);
+  };
+  walk(data, 1);
+  if (tooDeep) return `${JSON_MAX_DEPTH} levels of nesting`;
+  return values > JSON_MAX_VALUES ? `${JSON_MAX_VALUES.toLocaleString('en-US')} values` : undefined;
 }
 
 /** True for `{...}` literals (not Dates, Maps, class instances). */
