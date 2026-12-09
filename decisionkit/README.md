@@ -31,7 +31,8 @@ const decisions = createDecisionClient({
   route: ['gemini', 'jev/jev-1.14.0', 'local'],          // primary first, then fallbacks
 });
 
-// Tip: `satisfies QuestionSet` (not `: QuestionSet`) keeps the literal option types.
+// Questions defined elsewhere keep their literal option types unless annotated
+// `: QuestionSet`, which widens them (use `satisfies QuestionSet` instead).
 const { answers, target } = await decisions.decide({
   input: 'My order arrived with a cracked screen. I need a replacement before Friday!',
   questions: {
