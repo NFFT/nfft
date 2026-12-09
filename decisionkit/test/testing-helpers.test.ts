@@ -4,7 +4,7 @@
  * and respondWith's handling of partial and raw answers.
  */
 import { describe, expect, it } from 'vitest';
-import { createDecisionClient, q, type DecisionError } from '../src/index.js';
+import { DecisionError, createDecisionClient, q } from '../src/index.js';
 import type { PreparedRequest, ProviderCallContext } from '../src/providers/types.js';
 import { prepareRequest } from '../src/questions.js';
 import { MOCK_LIMITS, ManualClock, answer, createMockProvider, defaultAnswers, respondWith } from '../src/testing.js';
@@ -180,5 +180,25 @@ describe('onSuccess carries what metrics need', () => {
     });
     await client.decide({ input: 'x', questions: { a: q.boolean('?') } });
     expect(events).toEqual([{ target: 'sure/mock-model', usage: { inputTokens: 12, totalTokens: 13 }, escalated: true, hedged: false }]);
+  });
+});
+
+describe('createMockProvider option checks', () => {
+  it.each([
+    [{ failures: 'timeout' }, /createMockProvider\(\): failures must be a list, e\.g\. \['timeout'\], got "timeout"/],
+    [{ failures: ['timeot'] }, /createMockProvider\(\): failures: "timeot" is not an error code or DecisionError \(did you mean "timeout"\?\)/],
+    [{ latencyMs: '20' }, /latencyMs must be a non-negative number of milliseconds, got "20"/],
+    [{ latencyMs: -5 }, /latencyMs must be a non-negative number/],
+    [{ respond: { spam: 0.9 } }, /respond must be a function .* use respondWith\(questions, \{ … \}\)/],
+    [{ limits: { maxQuestions: '3' } }, /createMockProvider\(\): limits\.maxQuestions must be a non-negative integer/],
+    [{ defaultModel: 5 }, /createMockProvider\(\): defaultModel must be a string, got 5/],
+  ])('%j is a configuration error', (options, message) => {
+    expect(() => createMockProvider(options as never)).toThrow(message);
+  });
+
+  it('mock.fail() checks codes too, and accepts DecisionErrors', () => {
+    const mock = createMockProvider();
+    expect(() => mock.fail('rate_limit' as never)).toThrow(/mock\.fail\(\): "rate_limit" is not an error code or DecisionError \(did you mean "rate_limited"\?\)/);
+    expect(() => mock.fail('overloaded', new DecisionError({ code: 'server', message: 'x' }))).not.toThrow();
   });
 });

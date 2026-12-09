@@ -10,10 +10,10 @@
  * const backup = createMockProvider({ respond: () => ({ spam: answer.boolean(0.97) }) });
  * const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'] });
  */
-import { DecisionError, type DecisionErrorCode } from './core/errors.js';
-import { checkOptionKeys, keysOf, type OptionalFields } from './core/options.js';
+import { DecisionError, ERROR_CODES, type DecisionErrorCode } from './core/errors.js';
+import { checkOptionKeys, keysOf, show, suggest, type OptionalFields } from './core/options.js';
 import { abortReason, type Clock } from './core/runtime.js';
-import { mergeLimits } from './providers/shared.js';
+import { checkOptionKinds, checkOptionValues, mergeLimits } from './providers/shared.js';
 import { prepareRequest } from './questions.js';
 import type { QuestionSet } from './types.js';
 import type {
@@ -186,10 +186,22 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
   if (typeof options !== 'object' || options === null) {
     throw new DecisionError({ code: 'configuration', message: `createMockProvider() takes an options object, got ${options === null ? 'null' : typeof options}` });
   }
-  const queue: MockFailure[] = [...(options.failures ?? [])];
+  checkOptionKeys('createMockProvider()', options, MOCK_OPTION_KEYS);
+  checkOptionKinds('createMockProvider()', options, { name: 'string', defaultModel: 'string' });
+  checkOptionValues('createMockProvider()', { limits: options.limits });
+  const latency = options.latencyMs;
+  if (latency !== undefined && !(typeof latency === 'number' && latency >= 0 && Number.isFinite(latency))) {
+    throw mockConfigError(`latencyMs must be a non-negative number of milliseconds, got ${show(latency)}`);
+  }
+  if (options.respond !== undefined && typeof options.respond !== 'function') {
+    throw mockConfigError(`respond must be a function (request, ctx) => answers; for fixed answers use respondWith(questions, { … }), got ${show(options.respond)}`);
+  }
+  if (options.failures !== undefined && !Array.isArray(options.failures)) {
+    throw mockConfigError(`failures must be a list, e.g. ['timeout'], got ${show(options.failures)}`);
+  }
+  const queue: MockFailure[] = checkFailures('failures', options.failures ?? []);
   const calls: MockCall[] = [];
   const name = options.name ?? 'mock';
-  checkOptionKeys('createMockProvider()', options, MOCK_OPTION_KEYS);
   const limits = mergeLimits(MOCK_LIMITS, options.limits);
 
   return {
@@ -198,7 +210,7 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
     defaultModel: options.defaultModel ?? 'mock-model',
     calls,
     fail(...failures) {
-      queue.push(...failures);
+      queue.push(...checkFailures('fail()', failures));
     },
     limits: () => limits,
     async decide(request, ctx) {
@@ -218,6 +230,23 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
       return { answers, raw: answers, model: ctx.model };
     },
   };
+}
+
+function mockConfigError(message: string): DecisionError {
+  return new DecisionError({ code: 'configuration', message: `createMockProvider(): ${message}` });
+}
+
+/** A misspelled code would be thrown as an error no retry or fallback rule knows. */
+function checkFailures(where: string, failures: readonly unknown[]): MockFailure[] {
+  for (const f of failures) {
+    if (f instanceof DecisionError || (typeof f === 'string' && ERROR_CODES.includes(f))) continue;
+    const hint = typeof f === 'string' ? suggest(f, ERROR_CODES) : undefined;
+    throw new DecisionError({
+      code: 'configuration',
+      message: `${where === 'fail()' ? 'mock.fail()' : 'createMockProvider(): failures'}: ${show(f)} is not an error code or DecisionError${hint ? ` (did you mean "${hint}"?)` : ''}`,
+    });
+  }
+  return failures as MockFailure[];
 }
 
 function isResponse(value: unknown): value is ProviderResponse {

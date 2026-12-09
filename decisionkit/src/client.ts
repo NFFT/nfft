@@ -2,6 +2,7 @@ import { CircuitBreaker, DEFAULT_CIRCUIT_POLICY, type CircuitBreakerPolicy, type
 import {
   AllTargetsFailedError,
   DecisionError,
+  ERROR_CODES,
   isAbortError,
   toDecisionError,
   type AttemptRecord,
@@ -1681,26 +1682,6 @@ function checkPolicyKeys(where: string, o: { retry?: unknown; circuitBreaker?: u
   checkOptionKeys(`${where}.escalate`, o.escalate, ESCALATE_KEYS);
 }
 
-const ERROR_CODES = Object.keys({
-  authentication: 0,
-  permission: 0,
-  invalid_request: 0,
-  not_found: 0,
-  rate_limited: 0,
-  quota_exceeded: 0,
-  overloaded: 0,
-  server: 0,
-  timeout: 0,
-  network: 0,
-  aborted: 0,
-  unsupported: 0,
-  invalid_response: 0,
-  content_blocked: 0,
-  circuit_open: 0,
-  disabled: 0,
-  configuration: 0,
-  all_targets_failed: 0,
-} satisfies Record<DecisionErrorCode, 0>);
 
 const isPlainObject = (v: unknown): v is object => isPlainObjectLike(v) && !Array.isArray(v);
 

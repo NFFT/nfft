@@ -215,6 +215,28 @@ export function isDecisionError(value: unknown): value is DecisionError {
   return value instanceof DecisionError;
 }
 
+/** Every error code, for validating codes given by name (fallbackOn, mock failures). */
+export const ERROR_CODES: readonly string[] = Object.keys({
+  authentication: 0,
+  permission: 0,
+  invalid_request: 0,
+  not_found: 0,
+  rate_limited: 0,
+  quota_exceeded: 0,
+  overloaded: 0,
+  server: 0,
+  timeout: 0,
+  network: 0,
+  aborted: 0,
+  unsupported: 0,
+  invalid_response: 0,
+  content_blocked: 0,
+  circuit_open: 0,
+  disabled: 0,
+  configuration: 0,
+  all_targets_failed: 0,
+} satisfies Record<DecisionErrorCode, 0>);
+
 /** Maps an HTTP status code to the closest normalized error code. */
 export function codeForStatus(status: number): DecisionErrorCode {
   if (status === 400 || status === 413 || status === 422) return 'invalid_request';

@@ -498,7 +498,7 @@ const COUNT_LIMITS = ['maxQuestions', 'minChoiceOptions', 'maxChoiceOptions', 'm
  * `modalities: 'text'` string passes `includes`, `maxQuestions: '5'` compares
  * as a number) or fail only at the first request.
  */
-function checkOptionValues(where: string, o: Record<string, unknown>): void {
+export function checkOptionValues(where: string, o: Record<string, unknown>): void {
   const bad = (what: string, value: unknown) =>
     new DecisionError({ code: 'configuration', message: `${where}: ${what}, got ${show(value)}` });
   const stringList = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
