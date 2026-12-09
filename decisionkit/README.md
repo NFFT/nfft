@@ -90,7 +90,8 @@ The types use `fetch`/`AbortSignal`/`Response`, so your tsconfig needs
 `"lib": [..., "DOM"]` or `"types": ["node"]` (also for the built `.d.ts`
 unless `skipLibCheck` is on). Two entry points: `decisionkit` and
 `decisionkit/testing` (mock provider). The package is ESM; a CommonJS project
-can use it on Node 20.19+ or 22.12+ (`require(esm)`) with `"module": "nodenext"`.
+can use it on Node 20.19+ or 22.12+ (`require(esm)`) with `"module": "nodenext"`
+(or `"node20"` on TypeScript 7); `"node16"` rejects the `require` (TS1479).
 
 When you re-pack an updated copy without changing `version`, install the
 tarball again explicitly (`npm install ../decisionkit/decisionkit-0.1.0.tgz`):
@@ -529,15 +530,25 @@ for a disabled target, `unsupported` for limits, `circuit_open`);
 
 ```ts
 import { createDecisionClient, q } from 'decisionkit';
-import { answer, createMockProvider } from 'decisionkit/testing';
+import { ManualClock, answer, createMockProvider } from 'decisionkit/testing';
 
 const primary = createMockProvider({ failures: ['overloaded', 'overloaded', 'overloaded'] });
 const backup = createMockProvider({ respond: () => ({ spam: answer.boolean(0.97) }) });
-const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'] });
+const clock = new ManualClock(); // virtual time: the retry backoff costs no real time
+const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'], clock });
 
 const { answers, provider } = await client.decide({ input: 'WIN A PRIZE', questions: { spam: q.boolean('Spam?') } });
-// provider === 'backup'; primary.calls has the three attempts
+// provider === 'backup'; primary.calls has the three attempts; clock.sleeps the two backoffs
 ```
+
+`ManualClock` is a virtual clock for the client's `clock` option. By default
+every `sleep` (retry backoff, hedge delays, the mock's `latencyMs`) completes
+at once and moves virtual time forward. `new ManualClock(false)` instead
+holds sleeps and timers until the test calls `await clock.advance(ms)`,
+for testing attempt timeouts, deadlines, hedging and circuit cooldowns step
+by step. Your own `Clock` needs `now()`, `sleep(ms, signal)` and
+`setTimer(fn, ms)` returning a cancel function; a timer for `Infinity` must
+never fire.
 
 Prefer `respondWith` to script answers: it is keyed like your questions, so a
 misspelled question id or option value is a compile error (and throws at
@@ -567,7 +578,10 @@ createMockProvider({
 ```
 
 Questions you leave out get deterministic defaults (booleans 0.8, the first
-option, the highest level). Any value may also be a raw answer from `answer`
+option, the highest level, every `multi` option at 0.8 so all are selected).
+They all lean one way, so script every question a test's assertions depend on.
+The raw form (`respond: () => ({ … })`) does not check question ids, so a
+typo there silently falls back to the default; `respondWith` does check them. Any value may also be a raw answer from `answer`
 (also exported by `decisionkit/testing`), e.g. `answer.refusal('policy')` to test
 refusal handling. A `respond` function may instead return a full
 `ProviderResponse` (`{ answers, raw }`, optionally `model`, `usage`, …), which is passed through

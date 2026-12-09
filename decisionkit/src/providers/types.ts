@@ -82,7 +82,13 @@ export interface ProviderCallContext {
   fetch: FetchLike;
   /** 1-based attempt number against this target. */
   attempt: number;
+  /** The client clock's time (see the client's `clock` option). */
   now(): number;
+  /**
+   * Sleeps on the client's clock; rejects with the signal's reason if it
+   * aborts first. Always set by the client; optional for contexts built by hand.
+   */
+  sleep?(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
 /**

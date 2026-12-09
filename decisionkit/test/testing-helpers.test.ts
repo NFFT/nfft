@@ -4,10 +4,10 @@
  * and respondWith's handling of partial and raw answers.
  */
 import { describe, expect, it } from 'vitest';
-import { createDecisionClient, q } from '../src/index.js';
+import { createDecisionClient, q, type DecisionError } from '../src/index.js';
 import type { PreparedRequest, ProviderCallContext } from '../src/providers/types.js';
 import { prepareRequest } from '../src/questions.js';
-import { MOCK_LIMITS, answer, createMockProvider, defaultAnswers, respondWith } from '../src/testing.js';
+import { MOCK_LIMITS, ManualClock, answer, createMockProvider, defaultAnswers, respondWith } from '../src/testing.js';
 
 const questions = {
   yes: q.boolean('Yes?'),
@@ -113,5 +113,52 @@ describe('respondWith', () => {
   it('rejects a misspelled option, and undefined limits keep the defaults', () => {
     expect(() => createMockProvider({ failure: ['server'] } as never)).toThrow(/createMockProvider\(\): unknown option "failure" \(did you mean "failures"\?\)/);
     expect(createMockProvider({ limits: { maxQuestions: undefined } }).limits('m').maxQuestions).toBe(MOCK_LIMITS.maxQuestions);
+  });
+});
+
+describe('ManualClock from decisionkit/testing (README "Testing your code")', () => {
+  it('the README example: fallback after three failures, with the backoffs on virtual time', async () => {
+    const primary = createMockProvider({ failures: ['overloaded', 'overloaded', 'overloaded'] });
+    const backup = createMockProvider({ respond: () => ({ spam: answer.boolean(0.97) }) });
+    const clock = new ManualClock();
+    const client = createDecisionClient({ providers: { primary, backup }, route: ['primary', 'backup'], clock });
+    const realStart = Date.now();
+    const result = await client.decide({ input: 'WIN A PRIZE', questions: { spam: q.boolean('Spam?') } });
+    expect(result.provider).toBe('backup');
+    expect(result.answers.spam.probability).toBe(0.97);
+    expect(primary.calls).toHaveLength(3);
+    expect(clock.sleeps).toHaveLength(2);
+    expect(clock.now()).toBeGreaterThanOrEqual(1_000_000 + clock.sleeps[0]! + clock.sleeps[1]!);
+    expect(Date.now() - realStart).toBeLessThan(100);
+  });
+
+  it('mock latency runs on the client clock, so an attempt timeout is deterministic', async () => {
+    const clock = new ManualClock(false);
+    const slow = createMockProvider({ latencyMs: 5_000 });
+    const client = createDecisionClient({ providers: { slow }, clock, attemptTimeoutMs: 1_000, retry: { maxRetries: 0 } });
+    const pending = client.decide({ input: 'x', questions: { a: q.boolean('?') } }).then(
+      () => expect.unreachable('expected a timeout'),
+      (e: DecisionError) => e,
+    );
+    await clock.advance(999);
+    expect(slow.calls).toHaveLength(1);
+    await clock.advance(1);
+    const error = await pending;
+    expect(error.attempts.map((a) => a.error?.code)).toEqual(['timeout']);
+  });
+
+  it('a timer for Infinity never fires', async () => {
+    const clock = new ManualClock(false);
+    let fired = false;
+    clock.setTimer(() => (fired = true), Infinity);
+    await clock.advance(Number.MAX_SAFE_INTEGER);
+    expect(fired).toBe(false);
+    expect(clock.pendingTimers).toBe(0);
+  });
+
+  it('a multi question left out of respond selects every option', async () => {
+    const client = createDecisionClient({ providers: { m: createMockProvider() } });
+    const { answers } = await client.decide({ input: 'x', questions: { t: q.multi('Topics?', ['a', 'b']) } });
+    expect(answers.t.selected).toEqual(['a', 'b']);
   });
 });

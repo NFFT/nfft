@@ -1116,6 +1116,7 @@ export class DecisionClient<Refusals extends boolean = false> {
             fetch: this.fetchImpl,
             attempt,
             now: () => this.clock.now(),
+            sleep: (ms, signal) => this.clock.sleep(ms, signal),
           }),
           attemptSignal.signal,
         );

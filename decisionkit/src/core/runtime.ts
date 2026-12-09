@@ -3,12 +3,20 @@
  * tested deterministically without fake-timer gymnastics.
  */
 
+/**
+ * The client's source of time, injectable for deterministic tests
+ * (`ManualClock` in `decisionkit/testing` implements it).
+ */
 export interface Clock {
   /** Milliseconds since an arbitrary epoch; must be monotonic enough for durations. */
   now(): number;
-  /** Resolves after `ms`; rejects with the signal's reason if aborted first. */
+  /** Resolves after `ms` (backoff, hedge delays); rejects with the signal's reason if aborted first. */
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
-  /** Schedules `fn` after `ms`; returns a cancel function. */
+  /**
+   * Schedules `fn` after `ms` (attempt timeouts, the call deadline); returns
+   * a cancel function. `ms` may be `Infinity` (no budget): such a timer must
+   * never fire. A plain `setTimeout(fn, Infinity)` fires after 1 ms.
+   */
   setTimer(fn: () => void, ms: number): () => void;
 }
 

@@ -12,7 +12,7 @@
  */
 import { DecisionError, type DecisionErrorCode } from './core/errors.js';
 import { checkOptionKeys, keysOf, type OptionalFields } from './core/options.js';
-import { abortReason } from './core/runtime.js';
+import { abortReason, type Clock } from './core/runtime.js';
 import { mergeLimits } from './providers/shared.js';
 import { prepareRequest } from './questions.js';
 import type { QuestionSet } from './types.js';
@@ -137,7 +137,7 @@ export interface MockProviderOptions {
     | undefined;
   /** Thrown on successive calls (one per call) before `respond` is used. */
   failures?: readonly MockFailure[] | undefined;
-  /** Simulated latency; honours the abort signal. Uses real timers. */
+  /** Simulated latency on the client's clock (virtual with `ManualClock`); honours the abort signal. */
   latencyMs?: number | undefined;
 }
 
@@ -188,7 +188,7 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
     limits: () => limits,
     async decide(request, ctx) {
       calls.push({ request, model: ctx.model, attempt: ctx.attempt });
-      if (options.latencyMs) await delay(options.latencyMs, ctx.signal);
+      if (options.latencyMs) await (ctx.sleep ? ctx.sleep(options.latencyMs, ctx.signal) : delay(options.latencyMs, ctx.signal));
       if (ctx.signal.aborted) throw abortReason(ctx.signal);
       const failure = queue.shift();
       if (failure !== undefined) {
@@ -222,4 +222,112 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+// ---------------------------------------------------------------------------
+// Virtual time
+// ---------------------------------------------------------------------------
+
+interface Timer {
+  at: number;
+  seq: number;
+  fn: () => void;
+}
+
+/**
+ * A virtual clock for deterministic tests: pass it as the client's `clock`.
+ * Time only moves when the test calls `advance()` or when a `sleep()` is
+ * auto-advanced (the default: backoff and mock latency then cost no real
+ * time). Every requested sleep is recorded in `sleeps`, so tests can assert
+ * on backoff. With `new ManualClock(false)` sleeps wait for `advance()`,
+ * for tests of timeouts, hedging and cooldowns. Starts at 1_000_000 ms.
+ */
+export class ManualClock implements Clock {
+  private time = 1_000_000; // not 0, so "now - started" mistakes show up as wrong durations
+  private seq = 0;
+  private timers: Timer[] = [];
+  readonly sleeps: number[] = [];
+
+  /** When true, sleep() resolves immediately and moves virtual time forward. */
+  constructor(public autoAdvanceSleeps = true) {}
+
+  now(): number {
+    return this.time;
+  }
+
+  sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    this.sleeps.push(ms);
+    if (signal?.aborted) return Promise.reject(abortReason(signal));
+    if (this.autoAdvanceSleeps) {
+      this.advanceSync(ms);
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const cancel = this.setTimer(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = (): void => {
+        cancel();
+        reject(abortReason(signal!));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  setTimer(fn: () => void, ms: number): () => void {
+    if (ms === Infinity) return () => {};
+    const timer: Timer = { at: this.time + Math.max(0, ms), seq: this.seq++, fn };
+    this.timers.push(timer);
+    return () => {
+      this.timers = this.timers.filter((t) => t !== timer);
+    };
+  }
+
+  /** Advances virtual time, firing due timers in order, flushing microtasks between them. */
+  async advance(ms: number): Promise<void> {
+    const target = this.time + ms;
+    for (;;) {
+      await flushMicrotasks();
+      const next = this.nextDue(target);
+      if (!next) break;
+      this.time = next.at;
+      this.timers = this.timers.filter((t) => t !== next);
+      next.fn();
+    }
+    // Auto-advanced sleeps may already have moved time past the target.
+    this.time = Math.max(this.time, target);
+    await flushMicrotasks();
+  }
+
+  /** Timers scheduled and not yet fired or cancelled. */
+  get pendingTimers(): number {
+    return this.timers.length;
+  }
+
+  private advanceSync(ms: number): void {
+    const target = this.time + ms;
+    for (;;) {
+      const next = this.nextDue(target);
+      if (!next) break;
+      this.time = next.at;
+      this.timers = this.timers.filter((t) => t !== next);
+      next.fn();
+    }
+    this.time = target;
+  }
+
+  private nextDue(limit: number): Timer | undefined {
+    let best: Timer | undefined;
+    for (const t of this.timers) {
+      if (t.at <= limit && (!best || t.at < best.at || (t.at === best.at && t.seq < best.seq))) best = t;
+    }
+    return best;
+  }
+}
+
+/** Lets all pending promise chains settle (a macrotask turn drains the microtask queue). */
+export async function flushMicrotasks(rounds = 3): Promise<void> {
+  const turn = (globalThis as { setImmediate?: (fn: () => void) => unknown }).setImmediate ?? ((fn: () => void) => setTimeout(fn, 0));
+  for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => turn(resolve));
 }
