@@ -380,7 +380,7 @@ describe('checkLimits', () => {
       expect(check(image({ url: 'data:image/webp;base64,UklGR' }), pngJpeg)).toBe(
         'image type image/webp is not supported (accepted: image/png, image/jpeg)',
       );
-      expect(check(image({ url: 'DATA:image/jpeg;base64,/9j/4AAQ' }), pngJpeg)).toBeUndefined();
+      expect(check(image({ url: 'DATA:image/jpeg;base64,/9j/4AAQ' }), { ...pngJpeg, mediaUrls: false })).toBeUndefined();
     });
 
     it('prefers the explicit mimeType over the data: URL', () => {
