@@ -122,6 +122,8 @@ q.choice('Route the ticket', [
 q.score('Severity', ['cosmetic', { label: 'functional', description: 'feature broken' }, 'data loss']);
 ```
 
+Option values and level labels must be unique within their question.
+
 **Semantics (identical for every provider):**
 
 - `boolean.probability` is P(true). `value` is `probability >= 0.5`; apply your

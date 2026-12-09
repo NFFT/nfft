@@ -1,5 +1,5 @@
 import { DecisionError } from './core/errors.js';
-import { checkOptionKeys, keysOf } from './core/options.js';
+import { checkOptionKeys, keysOf, show } from './core/options.js';
 import type { PreparedQuestion, PreparedRequest, ProviderLimits } from './providers/types.js';
 import type {
   BooleanQuestion,
@@ -121,6 +121,7 @@ export function normalizeOptions(raw: readonly (string | OptionSpec)[] | undefin
     if (option.value === '__proto__') throw invalid(`${where}: "__proto__" is reserved and cannot be an option value`);
     if (seen.has(option.value)) throw invalid(`${where}: duplicate option "${option.value}"`);
     seen.add(option.value);
+    checkDescription(option.description, `${where}: option "${option.value}"`);
     if (option.description === undefined || option.description === '') delete option.description;
     return option;
   });
@@ -128,6 +129,7 @@ export function normalizeOptions(raw: readonly (string | OptionSpec)[] | undefin
 
 export function normalizeLevels(raw: readonly (string | LevelSpec)[] | undefined, where: string): LevelSpec[] {
   if (!Array.isArray(raw)) throw invalid(`${where}: levels must be an array`);
+  const seen = new Set<string>();
   return raw.map((entry, i) => {
     if (typeof entry !== 'string' && (typeof entry !== 'object' || entry === null)) {
       throw invalid(`${where}: level #${i} must be a string or { label, description }`);
@@ -137,9 +139,17 @@ export function normalizeLevels(raw: readonly (string | LevelSpec)[] | undefined
     if (typeof level.label !== 'string' || level.label.trim() === '') {
       throw invalid(`${where}: level #${i} must have a non-empty label`);
     }
+    // Answers may name a level by its label (and results report it): it must be unambiguous.
+    if (seen.has(level.label)) throw invalid(`${where}: duplicate level "${level.label}"`);
+    seen.add(level.label);
+    checkDescription(level.description, `${where}: level "${level.label}"`);
     if (level.description === undefined || level.description === '') delete level.description;
     return level;
   });
+}
+
+function checkDescription(description: unknown, where: string): void {
+  if (description !== undefined && typeof description !== 'string') throw invalid(`${where}: description must be a string, got ${show(description)}`);
 }
 
 function normalizeInput(input: DecisionInput): InputPart[] {
@@ -160,6 +170,13 @@ function normalizeInput(input: DecisionInput): InputPart[] {
       case 'audio':
       case 'video':
       case 'document': {
+        if (part.data != null && typeof part.data !== 'string' && !(part.data instanceof Uint8Array)) {
+          const hint = part.data instanceof ArrayBuffer ? ' (wrap an ArrayBuffer: new Uint8Array(buffer))' : '';
+          throw invalid(`input[${i}]: ${part.type} data must be a base64 string, a data: URL or a Uint8Array${hint}, got ${show(part.data)}`);
+        }
+        if (part.mimeType !== undefined && typeof part.mimeType !== 'string') {
+          throw invalid(`input[${i}]: mimeType must be a string such as "image/png", got ${show(part.mimeType)}`);
+        }
         const hasData = part.data != null && part.data.length > 0; // null, '' or empty bytes = absent
         const hasUrl = typeof part.url === 'string' && part.url !== '';
         if (hasData === hasUrl) throw invalid(`input[${i}]: ${part.type} part needs exactly one of \`data\` or \`url\``);
@@ -215,6 +232,8 @@ export function prepareRequest(input: DecisionInput, questions: QuestionSet): Pr
     const instructions = requireInstructions(question, where);
     switch (question?.type) {
       case 'boolean': {
+        checkDescription(question.trueDescription, `${where}: trueDescription`);
+        checkDescription(question.falseDescription, `${where}: falseDescription`);
         const p: PreparedQuestion = {
           type: 'boolean',
           instructions,

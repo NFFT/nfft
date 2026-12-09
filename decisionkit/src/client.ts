@@ -1561,6 +1561,13 @@ function validateCallOptions(o: DecideOptions, via: 'decide()' | 'ask()' = 'deci
   if (o.signal !== undefined && !isAbortSignal(o.signal)) {
     throw configError(`${where}.signal must be an AbortSignal (e.g. controller.signal), got ${show(o.signal)}`);
   }
+  // Both are copied onto every hook event; a wrong kind would surface far from here.
+  if (o.requestId !== undefined && (typeof o.requestId !== 'string' || o.requestId === '')) {
+    throw configError(`${where}.requestId must be a non-empty string, got ${show(o.requestId)}`);
+  }
+  if (o.metadata !== undefined && !isPlainObject(o.metadata)) {
+    throw configError(`${where}.metadata must be an object such as { tenant: 'acme' }, got ${show(o.metadata)}`);
+  }
   positive('timeoutMs', o.timeoutMs, true);
   positive('attemptTimeoutMs', o.attemptTimeoutMs, true);
   if (o.retry) validateRetry(resolveRetryPolicy(o.retry));

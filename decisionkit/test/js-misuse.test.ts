@@ -427,3 +427,38 @@ describe('updateProvider merges like configure()', () => {
     expect(seen).toEqual(['Bearer k1']);
   });
 });
+
+describe('question, input and call fields of the wrong kind', () => {
+  const client = () => build({ providers: providers() });
+  const boolean = { type: 'boolean', instructions: 'Spam?' };
+
+  it.each([
+    [{ a: { ...boolean, trueDescription: 5 } }, /questions\.a: trueDescription: description must be a string, got 5/],
+    [{ a: { type: 'choice', instructions: 'x', options: [{ value: 'a', description: 3 }, 'b'] } }, /option "a": description must be a string, got 3/],
+    [{ a: { type: 'score', instructions: 'x', levels: ['lo', { label: 'hi', description: true }] } }, /level "hi": description must be a string, got true/],
+    // Answers can name a level by label, and results report it: duplicates would be ambiguous.
+    [{ a: { type: 'score', instructions: 'x', levels: ['lo', 'lo'] } }, /questions\.a: duplicate level "lo"/],
+  ])('%j is an invalid_request', async (questions, message) => {
+    const error = await rejected(client().decide({ input: 'x', questions } as never));
+    expect(error.code).toBe('invalid_request');
+    expect(error.message).toMatch(message);
+  });
+
+  it('media data must be a string or bytes; an ArrayBuffer gets a hint', async () => {
+    const decide = (part: Record<string, unknown>) => client().decide({ input: [{ type: 'image', ...part }], questions: { a: boolean } } as never);
+    expect((await rejected(decide({ data: new ArrayBuffer(4) }))).message).toMatch(
+      /input\[0\]: image data must be a base64 string, a data: URL or a Uint8Array \(wrap an ArrayBuffer: new Uint8Array\(buffer\)\), got an object/,
+    );
+    expect((await rejected(decide({ data: 5 }))).message).toMatch(/image data must be a base64 string, a data: URL or a Uint8Array, got 5/);
+    expect((await rejected(decide({ data: 'iVBORw0KGgo=', mimeType: 5 }))).message).toMatch(/mimeType must be a string such as "image\/png", got 5/);
+    await expect(decide({ data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) })).resolves.toBeDefined();
+  });
+
+  it('requestId and metadata are checked like the other call options', async () => {
+    const call = (options: Record<string, unknown>) => client().decide(ask, options as never);
+    expect((await rejected(call({ requestId: 5 }))).message).toMatch(/decide\(\) options\.requestId must be a non-empty string, got 5/);
+    expect((await rejected(call({ requestId: '' }))).message).toMatch(/requestId must be a non-empty string/);
+    expect((await rejected(call({ metadata: 'tenant-7' }))).message).toMatch(/decide\(\) options\.metadata must be an object such as \{ tenant: 'acme' \}, got "tenant-7"/);
+    await expect(call({ requestId: 'r1', metadata: { tenant: 'acme' } })).resolves.toMatchObject({ requestId: 'r1' });
+  });
+});
