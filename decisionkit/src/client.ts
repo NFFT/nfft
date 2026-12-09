@@ -851,9 +851,13 @@ export class DecisionClient<Refusals extends boolean = false> {
     };
     // A deadline spent on the first targets (a hung primary retried at a long
     // attempt timeout) leaves no time for the fallbacks: say which were never reached.
+    // Only targets that would have run: not disabled, still configured with a
+    // model, and before a failure that ended the route.
     const untriedHint = (): string => {
-      if (nextIndex >= targets.length) return '';
-      const labels = targets.slice(nextIndex).map((t) => this.info(t).label);
+      const labels = targets
+        .filter((t, i) => i >= nextIndex && i < terminalAt && this.providers.has(t.provider) && this.resolveModel(t) && !this.isDisabled(t))
+        .map((t) => this.info(t).label);
+      if (labels.length === 0) return '';
       return (
         ` before trying ${labels.join(', ')}` +
         ' (a target may use up to attemptTimeoutMs per attempt, retries included; lower attemptTimeoutMs or retry.maxRetries to leave time for fallbacks)'

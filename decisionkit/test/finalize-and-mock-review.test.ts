@@ -4,7 +4,7 @@
 // mock helpers misread questions named "answers"/"raw", options named like
 // Object.prototype members, and literal ids that look like multi sub-ids.
 import { describe, expect, it } from 'vitest';
-import { createDecisionClient, q, type AllTargetsFailedError } from '../src/index.js';
+import { AllTargetsFailedError, createDecisionClient, q } from '../src/index.js';
 import { finalizeAnswers } from '../src/finalize.js';
 import { prepareRequest } from '../src/questions.js';
 import type { ProviderAnswer } from '../src/providers/types.js';
@@ -39,6 +39,13 @@ describe('malformed answers are invalid_response, never network', () => {
   });
 });
 
+it('a typed array of score probabilities (a softmax output) is accepted', () => {
+  const { plan } = prepareRequest('x', { s: q.score('?', ['lo', 'hi']) });
+  const raw = { s: { type: 'score', probabilities: new Float32Array([0.25, 0.75]) as unknown as number[] } } as const;
+  const { answers } = finalizeAnswers(plan, raw, ctx());
+  expect(answers['s']).toMatchObject({ type: 'score', level: 1, probabilities: [0.25, 0.75] });
+});
+
 it('a very long choice list (limits raised) does not overflow the stack', () => {
   const options = Array.from({ length: 200_000 }, (_, i) => `o${i}`);
   const { plan } = prepareRequest('x', { c: q.choice('?', options) });
@@ -58,6 +65,13 @@ describe('mock helpers', () => {
     const mock = createMockProvider({ respond: () => ({ answers: { a: answer.boolean(0.7) }, raw: { custom: true } }) as never });
     const result = await createDecisionClient({ providers: { mock } }).decide({ input: 'x', questions: { a: q.boolean('?') } });
     expect([result.answers.a.probability, result.raw]).toEqual([0.7, [{ custom: true }]]);
+  });
+
+  it('a malformed full response (a single answer as `answers`) is still passed through', async () => {
+    const mock = createMockProvider({ respond: () => ({ answers: answer.boolean(0.9), raw: { oops: true } }) as never });
+    const client = createDecisionClient({ providers: { mock }, retry: { maxRetries: 0 } });
+    const error = await client.decide({ input: 'x', questions: { spam: q.boolean('Spam?') } }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AllTargetsFailedError);
   });
 
   it('respondWith: a multi option named like an Object.prototype member defaults to 0', async () => {

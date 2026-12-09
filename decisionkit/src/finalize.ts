@@ -179,14 +179,17 @@ function finalize(
       answers[item.id] = result;
     } else if (answer.type === 'score' && item.question.type === 'score') {
       const levels = item.question.levels;
-      if (!Array.isArray(answer.probabilities)) {
+      // A typed array (a custom provider passing on a model's softmax output) is fine too.
+      const given: unknown = answer.probabilities;
+      const list = ArrayBuffer.isView(given) && !(given instanceof DataView) ? Array.from(given as Float64Array) : given;
+      if (!Array.isArray(list)) {
         throw bad(ctx, `question "${item.id}": score answer has no probabilities array`);
       }
-      if (answer.probabilities.length > levels.length) {
-        throw bad(ctx, `question "${item.id}": ${answer.probabilities.length} level probabilities for ${levels.length} levels`);
+      if (list.length > levels.length) {
+        throw bad(ctx, `question "${item.id}": ${list.length} level probabilities for ${levels.length} levels`);
       }
       const probabilities = levels.map((_, i) => {
-        const p = answer.probabilities[i];
+        const p = list[i] as unknown;
         return p === undefined ? 0 : probability(ctx, p, `${item.id}[${i}]`);
       });
       const total = probabilities.reduce((a, b) => a + b, 0);

@@ -250,7 +250,7 @@ export function createMockProvider(options: MockProviderOptions = {}): MockProvi
       // Nothing returned (a bare vi.fn(), say) means "the defaults".
       const produced = (options.respond ? await options.respond(request, ctx) : undefined) ?? {};
       // A full ProviderResponse is returned verbatim (lets tests simulate missing answers).
-      if (isResponse(produced)) return produced;
+      if (isResponse(produced, request)) return produced;
       checkProduced(name, request, produced, ctx.chunk !== undefined);
       const answers = { ...defaultAnswers(request), ...produced };
       return { answers, raw: answers, model: ctx.model };
@@ -307,15 +307,15 @@ function checkProduced(name: string, request: PreparedRequest, produced: Record<
   }
 }
 
-/** A full ProviderResponse, not an answers map that happens to answer questions named "answers" and "raw". */
-function isResponse(value: unknown): value is ProviderResponse {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'answers' in value &&
-    'raw' in value &&
-    !isProviderAnswer((value as { answers: unknown }).answers)
-  );
+/**
+ * A full ProviderResponse, unless the request asks a question named "answers"
+ * and the value answers it (an answers map that also answers "raw"). A
+ * malformed response with a single answer as `answers` stays a response.
+ */
+function isResponse(value: unknown, request: PreparedRequest): value is ProviderResponse {
+  if (typeof value !== 'object' || value === null || !('answers' in value) || !('raw' in value)) return false;
+  const asksAnswers = request.questions.some(([id]) => id === 'answers');
+  return !(asksAnswers && isProviderAnswer((value as { answers: unknown }).answers));
 }
 
 // ---------------------------------------------------------------------------

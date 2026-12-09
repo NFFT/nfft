@@ -50,6 +50,27 @@ describe('a deadline spent before the fallbacks names them', () => {
     expect(error.message).toMatch(/budget before trying c\/mock-model \(/);
   });
 
+  it('leaves out targets that would not have run: disabled, removed mid-call, after a terminal failure', async () => {
+    const disabled = createDecisionClient({ providers: { primary: hung(), backup: createMockProvider() }, route: ['primary', 'backup'], clock: new ManualClock() });
+    disabled.disable('backup');
+    expect((await caught(disabled.decide({ input: 'x', questions }, { timeoutMs: 1000 }))).message).toBe('decide() exceeded its 1000 ms budget');
+
+    const removed = createDecisionClient({ providers: { primary: hung(), backup: createMockProvider() }, route: ['primary', 'backup'], clock: new ManualClock() });
+    const pending = caught(removed.decide({ input: 'x', questions }, { timeoutMs: 1000 }));
+    removed.removeProvider('backup', { prune: true });
+    expect((await pending).message).toBe('decide() exceeded its 1000 ms budget');
+
+    const terminal = createDecisionClient({
+      providers: { a: hung(), b: createMockProvider({ failures: ['invalid_request'] }), c: createMockProvider(), d: createMockProvider() },
+      route: ['a', 'b', 'c', 'd'],
+      fallbackOn: ['timeout', 'network', 'server'],
+      hedge: { afterMs: 100, maxParallel: 2 },
+      clock: new ManualClock(),
+    });
+    const error = await caught(terminal.decide({ input: 'x', questions }, { timeoutMs: 1000 }));
+    expect([error.code, error.message]).toEqual(['timeout', 'decide() exceeded its 1000 ms budget']);
+  });
+
   it('says nothing more when every target was tried', async () => {
     const client = createDecisionClient({ providers: { only: hung() }, clock: new ManualClock() });
     const error = await caught(client.decide({ input: 'x', questions }, { timeoutMs: 1000 }));
