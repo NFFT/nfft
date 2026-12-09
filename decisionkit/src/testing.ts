@@ -142,6 +142,7 @@ export interface MockProviderOptions {
 }
 
 export interface MockProvider extends DecisionProvider {
+  /** Every call received, in order. It is never trimmed: clear it (`calls.length = 0`) in long-running use. */
   readonly calls: MockCall[];
   /** Queue more failures at runtime. */
   fail(...failures: MockFailure[]): void;
