@@ -790,16 +790,17 @@ export class DecisionClient<Refusals extends boolean = false> {
     let nextIndex = 0;
     let lastLaunchAt = started;
     // Answers too uncertain to return at once, by target index.
-    const escalations = new Map<number, UntypedDecisionResult>();
+    // With the attempt and target duration the answer would have been returned with at once.
+    const escalations = new Map<number, { result: UntypedDecisionResult; attempt: number; durationMs: number }>();
     // A failure that must not fall back ends the route at its target: a
     // sequential call would never reach the targets after it.
     let terminal: DecisionError | undefined;
     let terminalAt = Infinity;
     /** The answer a sequential call would fall back to: the last uncertain one before the end of the route. */
-    const escalated = (): { index: number; result: UntypedDecisionResult } | undefined => {
-      let best: { index: number; result: UntypedDecisionResult } | undefined;
-      for (const [index, result] of escalations) {
-        if (index < terminalAt && (!best || index > best.index)) best = { index, result };
+    const escalated = (): { index: number; result: UntypedDecisionResult; attempt: number; durationMs: number } | undefined => {
+      let best: { index: number; result: UntypedDecisionResult; attempt: number; durationMs: number } | undefined;
+      for (const [index, kept] of escalations) {
+        if (index < terminalAt && (!best || index > best.index)) best = { index, ...kept };
       }
       return best;
     };
@@ -888,9 +889,9 @@ export class DecisionClient<Refusals extends boolean = false> {
     };
 
     const finishEscalated = (): UntypedDecisionResult => {
-      const { index, result } = escalated()!;
-      const record = [...attempts].reverse().find((a) => a.target === result.target && a.escalated);
-      return finish(result, index, record?.attempt ?? 1, record?.durationMs ?? 0);
+      // Reported like an answer returned at once: the same attempt and target duration.
+      const { index, result, attempt, durationMs } = escalated()!;
+      return finish(result, index, attempt, durationMs);
     };
 
     let hedged = false;
@@ -970,7 +971,7 @@ export class DecisionClient<Refusals extends boolean = false> {
             const toIndex = later ?? (launchNow ? undefined : others[0]);
             const to = toIndex !== undefined ? targets[toIndex] : launchNow ? next : undefined;
             this.notify(call, 'onEscalate', { requestId, from: info(result), ...(to && { to: this.info(to) }) });
-            escalations.set(index, result);
+            escalations.set(index, { result, attempt: outcome.attempt, durationMs: outcome.durationMs });
             if (launchNow) launch();
             continue;
           }
