@@ -165,6 +165,11 @@ the targets they have not reached yet.
   invariants with hedging (settles, no leaked timers or calls, one attempt
   record per call, success iff sequential success). `ENGINE_MODEL_SEEDS=10000`
   for a deeper sweep.
+- Property tests with seeded generators for the pure pieces whose input
+  space is large: question chunking (test/questions.test.ts) and wire-id
+  mapping (test/providers/shared.test.ts). Each was checked against
+  hand-made mutants; use a well-mixed generator (mulberry32), as the low
+  bits of a plain LCG cycle too fast to explore the space.
 - End-to-end over real sockets (test/e2e) for what fakes cannot show: socket
   hang-ups, refused connections, HTML proxy errors.
 - Mutation testing (Stryker, run ad hoc) was used to find untested behaviour.
