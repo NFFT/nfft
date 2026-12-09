@@ -470,8 +470,15 @@ describe('runtime control names of the wrong kind', () => {
       'invalid provider name 5 (must be a non-empty string, without "/" or surrounding spaces)',
     );
     // A numeric route name would be stored where useRoute('5') never finds it.
-    expect(thrown(() => client.defineRoute(5 as never, ['a'])).message).toBe('route name must be a non-empty string, got 5');
-    expect(thrown(() => client.defineRoute(' ', ['a'])).message).toBe('route name must be a non-empty string, got " "');
+    expect(thrown(() => client.defineRoute(5 as never, ['a'])).message).toBe(
+      'invalid route name 5 (must be a non-empty string without surrounding spaces)',
+    );
+    expect(thrown(() => client.defineRoute(' ', ['a'])).message).toMatch(/^invalid route name " "/);
+    // decide({ route }) trims, so a name with spaces around it could never be reached that way.
+    expect(thrown(() => client.defineRoute(' spare ', ['a'])).message).toMatch(/^invalid route name " spare "/);
+    expect(thrown(() => build({ providers: providers(), routes: { ' spare ': ['a'] }, defaultRoute: ' spare ' })).message).toMatch(
+      /^invalid route name " spare "/,
+    );
     expect(() => client.defineRoute('night', ['a']).useRoute('night')).not.toThrow();
   });
 });

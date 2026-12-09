@@ -290,7 +290,10 @@ export class DecisionClient<Refusals extends boolean = false> {
     }
     for (const [name, provider] of Object.entries(config.providers)) this.installProvider(name, provider);
 
-    for (const [name, route] of Object.entries(config.routes ?? {})) this.routes.set(name, this.checkRoute(parseRoute(route)));
+    for (const [name, route] of Object.entries(config.routes ?? {})) {
+      checkRouteName(name);
+      this.routes.set(name, this.checkRoute(parseRoute(route)));
+    }
 
     if (config.route !== undefined && config.defaultRoute !== undefined) {
       // One of them would be ignored; which one the caller meant is a guess.
@@ -387,8 +390,7 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Adds or replaces a named route. */
   defineRoute(name: string, route: RouteSpec): this {
-    // A number would be stored under a key that useRoute('5') never finds.
-    if (typeof name !== 'string' || name.trim() === '') throw configError(`route name must be a non-empty string, got ${show(name)}`);
+    checkRouteName(name);
     this.routes.set(name, this.checkRoute(parseRoute(route)));
     return this;
   }
@@ -611,8 +613,12 @@ export class DecisionClient<Refusals extends boolean = false> {
       },
     });
     this.hooks.push(hooks);
+    // One-shot: a second call must not remove another registration of the same object.
+    let subscribed = true;
     return () => {
-      const i = this.hooks.indexOf(hooks);
+      if (!subscribed) return;
+      subscribed = false;
+      const i = this.hooks.lastIndexOf(hooks);
       if (i !== -1) this.hooks.splice(i, 1);
     };
   }
@@ -691,7 +697,8 @@ export class DecisionClient<Refusals extends boolean = false> {
     }
     const instance = isDecisionProvider(provider) ? provider : createProvider(name, provider);
     this.providers.set(name, instance);
-    this.providerConfigs.set(name, provider);
+    // A copy: changes to the caller's object must not leak into a later updateProvider().
+    this.providerConfigs.set(name, isDecisionProvider(provider) ? provider : { ...provider });
   }
 
   private checkRoute(targets: ResolvedTarget[]): ResolvedTarget[] {
@@ -1794,6 +1801,17 @@ function checkShapes(
         `${where}.fallbackOn: unknown error code ${show(code)}${hint ? ` (did you mean "${hint}"?)` : ''}; codes: ${ERROR_CODES.join(', ')}`,
       );
     }
+  }
+}
+
+/**
+ * A number would be stored under a key that useRoute('5') never finds, and a
+ * name with surrounding spaces under one that decide({ route }) (which trims)
+ * never finds.
+ */
+function checkRouteName(name: unknown): void {
+  if (typeof name !== 'string' || name.trim() === '' || name.trim() !== name) {
+    throw configError(`invalid route name ${show(name)} (must be a non-empty string without surrounding spaces)`);
   }
 }
 

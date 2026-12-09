@@ -50,7 +50,13 @@ export function parseTarget(spec: TargetSpec): ResolvedTarget {
     throw configError(`target "${spec.provider}": model must be a string, got ${show(spec.model)}`);
   }
   const out: ResolvedTarget = { provider: spec.provider.trim(), model: spec.model?.trim() || undefined };
-  if (spec.retry !== undefined) out.retry = spec.retry;
+  // Copied (and frozen) like the client's own policies: mutating the object
+  // passed in must not change a route after it was validated. Anything but an
+  // object is kept as given for the route check to reject.
+  if (spec.retry !== undefined) {
+    const retry: unknown = spec.retry;
+    out.retry = typeof retry === 'object' && retry !== null && !Array.isArray(retry) ? Object.freeze({ ...spec.retry }) : spec.retry;
+  }
   if (spec.attemptTimeoutMs !== undefined) out.attemptTimeoutMs = spec.attemptTimeoutMs;
   return out;
 }
