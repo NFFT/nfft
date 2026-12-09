@@ -617,7 +617,9 @@ function parseAnswer(
       // vLLM also sends `probabilities: {yes, no}`; use it only as a fallback.
       const probs = raw['probabilities'];
       const probability = finiteNumber(raw['noul']) ?? (isRecord(probs) ? finiteNumber(probs['yes']) : undefined);
-      if (probability === undefined) throw fail(`noul answer for "${id}" has no probability.`);
+      if (probability === undefined) {
+        throw fail(`noul answer for "${id}" has no probability (expected "noul": a number, or "probabilities": { "yes": p }).`);
+      }
       return { type: 'boolean', probability, ...conf };
     }
     // OpenRouter marks probabilities optional, but a bare argmax is not a
@@ -626,7 +628,7 @@ function parseAnswer(
     case 'choice': {
       const choice = typeof raw['choice'] === 'string' ? raw['choice'] : undefined;
       const probs = raw['probabilities'];
-      if (!isRecord(probs)) throw fail(`choice answer for "${id}" has no probabilities.`);
+      if (!isRecord(probs)) throw fail(`choice answer for "${id}" has no probabilities (expected "probabilities": { option: p }).`);
       const probabilities = probabilityMap();
       for (const [option, value] of Object.entries(probs)) {
         const p = finiteNumber(value);
@@ -639,17 +641,23 @@ function parseAnswer(
       const levels = question.levels.length;
       const score = finiteNumber(raw['score']);
       const probs = raw['probabilities'];
-      // `{ "0": p0, "1": p1, … }`, or a plain array from some servers.
+      // `{ "0": p0, "1": p1, … }`, keyed by level label (the request sends the
+      // levels as labels), or a plain array from some servers.
       const entries: Array<[string, unknown]> | undefined = Array.isArray(probs)
         ? probs.map((p, i) => [String(i), p])
         : isRecord(probs)
           ? Object.entries(probs)
           : undefined;
-      if (entries === undefined || entries.length === 0) throw fail(`score answer for "${id}" has no probabilities.`);
+      if (entries === undefined || entries.length === 0) {
+        throw fail(`score answer for "${id}" has no probabilities (expected "probabilities": a list, or { level: p } by index or label).`);
+      }
       const probabilities = new Array<number>(levels).fill(0);
+      const seen = new Set<number>();
       for (const [key, value] of entries) {
-        const index = Number(key);
-        if (!/^\d+$/.test(key) || index >= levels) throw fail(`score answer for "${id}" has an unknown level "${key}".`);
+        const index = /^\d+$/.test(key) ? Number(key) : question.levels.findIndex((l) => l.label === key);
+        if (index < 0 || index >= levels) throw fail(`score answer for "${id}" has an unknown level "${key}".`);
+        if (seen.has(index)) throw fail(`score answer for "${id}" gives level ${index} twice.`);
+        seen.add(index);
         const p = finiteNumber(value);
         if (p === undefined) throw fail(`score answer for "${id}" has a non-finite probability for level ${key}.`);
         probabilities[index] = p;

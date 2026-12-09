@@ -628,13 +628,19 @@ describe('System One review regressions', () => {
       ['an out-of-range score level', scoreRequest, { u: { type: 'score', probabilities: { '0': 0.5, '3': 0.5 } } }],
       ['a malformed score key', scoreRequest, { u: { type: 'score', probabilities: { '0': 0.5, '1.0': 0.5 } } }],
       ['a negative score key', scoreRequest, { u: { type: 'score', probabilities: { '-1': 0.5, '0': 0.5 } } }],
-      ['a non-numeric score key', scoreRequest, { u: { type: 'score', probabilities: { low: 1 } } }],
+      ['a score key that is neither an index nor a label', scoreRequest, { u: { type: 'score', probabilities: { urgent: 1 } } }],
+      ['a level given by index and by label', scoreRequest, { u: { type: 'score', probabilities: { '0': 0.5, low: 0.5 } } }],
       ['too many array entries', scoreRequest, { u: { type: 'score', probabilities: [0.1, 0.1, 0.1, 0.7] } }],
       ['a non-finite choice probability', choiceRequest, { job: { type: 'choice', probabilities: { architect: 'x' } } }],
       ['an unknown answer type', choiceRequest, { job: { type: 'box' } }],
     ])('rejects %s as non-retryable invalid_response (no fabricated certainty)', async (_name, request, answers) => {
       const err = await rejection(decode(request, answers));
       expect(err).toMatchObject({ code: 'invalid_response', retryable: false });
+    });
+
+    it('reads score probabilities keyed by level label, as the request names the levels', async () => {
+      const out = await decode(scoreRequest, { u: { type: 'score', probabilities: { low: 0.1, high: 0.6, '1': 0.3 } } });
+      expect(out.answers['u']).toMatchObject({ type: 'score', probabilities: [0.1, 0.3, 0.6] });
     });
 
     it.each([

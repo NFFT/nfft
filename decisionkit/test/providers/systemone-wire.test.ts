@@ -283,8 +283,8 @@ describe('system one wire: response decoding', () => {
 
   it.each([
     ['a type mismatch even with a usable value', oneBool, { spam: { type: 'choice', noul: 0.4 } }, 'answer for "spam" has type "choice", expected "noul".'],
-    ['a noul without any probability', oneBool, { spam: { type: 'noul', probabilities: { no: 0.3 } } }, 'noul answer for "spam" has no probability.'],
-    ['a choice without probabilities', choice, { tone: { type: 'choice', choice: 'calm' } }, 'choice answer for "tone" has no probabilities.'],
+    ['a noul without any probability', oneBool, { spam: { type: 'noul', probabilities: { no: 0.3 } } }, 'noul answer for "spam" has no probability (expected "noul": a number, or "probabilities": { "yes": p }).'],
+    ['a choice without probabilities', choice, { tone: { type: 'choice', choice: 'calm' } }, 'choice answer for "tone" has no probabilities (expected "probabilities": { option: p }).'],
     [
       'a non-finite choice probability',
       choice,
@@ -292,7 +292,7 @@ describe('system one wire: response decoding', () => {
       'choice answer for "tone" has a non-finite probability for "angry".',
     ],
     ['an unknown score level', score(), { u: { type: 'score', probabilities: { '3': 1 } } }, 'score answer for "u" has an unknown level "3".'],
-    ['an empty score distribution', score(), { u: { type: 'score', score: 1, probabilities: {} } }, 'score answer for "u" has no probabilities.'],
+    ['an empty score distribution', score(), { u: { type: 'score', score: 1, probabilities: {} } }, 'score answer for "u" has no probabilities (expected "probabilities": a list, or { level: p } by index or label).'],
     ['a non-finite score probability', score(), { u: { type: 'score', probabilities: { '0': 'x' } } }, 'score answer for "u" has a non-finite probability for level 0.'],
     ['a choice answer that is not an object', choice, { tone: 'calm' }, 'answer for question "tone" is not an object.'],
   ])('rejects %s, naming the question', async (_name, request, answers, message) => {

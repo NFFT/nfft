@@ -117,6 +117,23 @@ describe('buildHeaders', () => {
     ).rejects.toBe(own);
   });
 
+  it('a required key function that returns nothing says so, instead of pointing at the environment', async () => {
+    const empty = buildHeaders(ctx, {}, undefined, {
+      header: 'authorization',
+      source: () => undefined,
+      envNames: ['TYPESAFE_API_KEY'],
+      required: true,
+    });
+    await expect(empty).rejects.toMatchObject({
+      code: 'authentication',
+      message: 'The `apiKey` function of provider "p" returned no key (environment variables are not consulted when a key function is set).',
+    });
+    // Not required: no header, no error.
+    expect(
+      await buildHeaders(ctx, {}, undefined, { header: 'authorization', source: async () => '', envNames: [], required: false }),
+    ).toEqual({});
+  });
+
   it('puts the formatted key under the lower-cased auth header; caller headers are lower-cased and win', async () => {
     const headers = await buildHeaders(ctx, { 'X-Base': 'b', Accept: 'x' }, { 'X-Trace': 't', ACCEPT: 'y' }, {
       header: 'X-Goog-Api-Key',

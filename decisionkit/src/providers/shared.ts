@@ -101,7 +101,15 @@ export async function buildHeaders(
       });
     }
     if (key !== undefined) headers[auth.header.toLowerCase()] = auth.format ? auth.format(key) : key;
-    else if (auth.required) throw missingKeyError(ctx.provider, ctx.model, auth.envNames, auth.option);
+    else if (auth.required && typeof auth.source === 'function') {
+      // The environment is not consulted for a key function: don't point there.
+      throw new DecisionError({
+        code: 'authentication',
+        message: `The \`${auth.option ?? 'apiKey'}\` function of provider "${ctx.provider}" returned no key (environment variables are not consulted when a key function is set).`,
+        provider: ctx.provider,
+        model: ctx.model,
+      });
+    } else if (auth.required) throw missingKeyError(ctx.provider, ctx.model, auth.envNames, auth.option);
   }
   return Object.assign(headers, callerHeaders);
 }

@@ -96,7 +96,11 @@ export interface ProviderCallContext {
  * own implementation in `providers` to integrate anything else.
  */
 export interface DecisionProvider {
-  /** Instance name (the key in `providers`), e.g. `"gemini"` or `"local"`. */
+  /**
+   * The provider's own name, e.g. `"gemini"`; built-in adapters take the key
+   * in `providers`. The client always routes and reports by that key (a mock
+   * registered as `backup` is `"backup"` in results), whatever this says.
+   */
   readonly name: string;
   /** Wire protocol identifier, e.g. `"openai"`, `"gemini"`, `"systemone"`. */
   readonly protocol: string;

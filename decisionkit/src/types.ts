@@ -212,7 +212,10 @@ export interface DecisionResult<Q extends QuestionSet = QuestionSet, A = Answers
   /** Another target was started in parallel because one was slow (see `hedge`). */
   hedged: boolean;
   usage: Usage;
-  /** Every attempt made, including failed and skipped ones, in order. */
+  /**
+   * Every attempt made, including failed and skipped ones, in the order they
+   * ended (with hedging, a later target can end before an earlier one).
+   */
   attempts: import('./core/errors.js').AttemptRecord[];
   /** Wall time for the whole call, including retries and fallbacks. */
   durationMs: number;

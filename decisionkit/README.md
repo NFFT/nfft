@@ -229,7 +229,9 @@ to whatever `baseUrl` you configure. When pointing them at a gateway or a
 local server, pass `apiKey` explicitly (or `compat: 'vllm'` for local
 OpenAI-style servers, which never reads `OPENAI_API_KEY`).
 
-**Which API do local servers speak?** All of the local servers above implement
+**Which API do local servers speak?** (The request and response shapes of each
+protocol, with examples, are in [docs/protocols](docs/protocols/), shipped
+with the package.) All of the local servers above implement
 TypeSafe's Jev request/response format at `POST /v1/systemone` — it is the
 de-facto standard for local decision models, so the `jev` adapter and the
 local presets share one implementation. vLLM and LM Studio *additionally*
@@ -422,6 +424,7 @@ decisions.enable('gemini');
 
 decisions.addProvider('backup', { type: 'openrouter' });
 decisions.updateProvider('jev', { apiKey: rotatedKey });   // merge + rebuild, resets its circuits
+// (for a custom provider instance, such as a mock, pass a new instance instead)
 decisions.removeProvider('backup', { prune: true });       // and drop it from routes
 // removeProvider() and removeRoute() do nothing for a name they do not know
 
@@ -500,6 +503,8 @@ try {
     if (error.lastError?.code === 'content_blocked') { /* … */ }
     if (error.hasCode('authentication')) alertOps('a provider key is invalid');
     for (const a of error.attempts) console.warn(a.target, a.attempt, a.error?.code, a.error?.message);
+  } else if (error instanceof DecisionError && error.code === 'timeout') {
+    // the call's own timeoutMs ran out (error.attempts has the trail so far)
   } else if (error instanceof DecisionError && error.code === 'aborted') {
     // caller cancelled
   }
