@@ -382,7 +382,8 @@ export class DecisionClient<Refusals extends boolean = false> {
    * Updates a provider. With a config object the change is shallow-merged into
    * the existing config (e.g. `{ apiKey: newKey }` to rotate a key) and the
    * provider is rebuilt; with a `DecisionProvider` instance it is replaced.
-   * Circuit breakers of the provider are reset. A `type` different from the
+   * Fields that are `undefined` keep their value. Circuit breakers of the
+   * provider are reset. A `type` different from the
    * current one replaces the config instead. Throws (and changes nothing) if
    * a route would be left with a target that has no model.
    */
@@ -394,7 +395,8 @@ export class DecisionClient<Refusals extends boolean = false> {
     else if (isDecisionProvider(current)) throw configError(`provider "${name}" is a custom instance; pass a new instance`);
     // A different `type` is a different protocol: its options replace the old ones instead of merging.
     else if (update.type !== undefined && update.type !== current.type) next = update as ProviderConfig;
-    else next = { ...current, ...update } as ProviderConfig;
+    // Merged like configure(): an undefined field keeps its value (apiKey: undefined must not drop the key).
+    else next = { ...current, ...definedFields(update) } as ProviderConfig;
     const previous = this.providers.get(name)!;
     this.installProvider(name, next);
     try {
@@ -505,8 +507,10 @@ export class DecisionClient<Refusals extends boolean = false> {
    * current value; `escalate: false` / `hedge: false` switch those off.
    */
   configure(patch: ConfigPatch): this {
+    if (!isPlainObjectLike(patch)) throw configError(`configure() takes an object of settings, got ${show(patch)}`);
     for (const key of ['allowRefusals', 'providers', 'route', 'routes', 'defaultRoute', 'hooks', 'onHookError', 'fetch', 'clock', 'random']) {
-      if (key in patch) {
+      // undefined means "unchanged" here like everywhere in configure().
+      if ((patch as Record<string, unknown>)[key] !== undefined) {
         throw configError(
           key === 'allowRefusals'
             ? 'allowRefusals is fixed at construction (it determines the answer types); pass it per call instead'
@@ -720,7 +724,9 @@ export class DecisionClient<Refusals extends boolean = false> {
     request?: object,
     via: 'decide()' | 'ask()' = 'decide()',
   ): Promise<DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>> {
-    options ??= {};
+    // null (from JS) means no options; another non-object is reported below.
+    const givenOptions: unknown = options;
+    if (!isPlainObjectLike(options)) options = {};
     const started = this.clock.now();
     const requestId = options.requestId ?? `dk_${(++requestCounter).toString(36)}_${Math.floor(this.random() * 1e9).toString(36)}`;
     const call: CallContext = { requestId, ...(options.metadata && { metadata: options.metadata }) };
@@ -744,6 +750,9 @@ export class DecisionClient<Refusals extends boolean = false> {
       }
       // Call options put on the request by mistake would otherwise be lost.
       checkOptionKeys('decide() request', request, REQUEST_KEYS, { advice: MISPLACED_CALL_OPTIONS });
+      if (givenOptions !== undefined && givenOptions !== null && !isPlainObjectLike(givenOptions)) {
+        throw configError(`${via} options must be an object, got ${show(givenOptions)}`);
+      }
       validateCallOptions(options, via);
       prepared = prepareRequest(input, questions);
       targets = this.resolveRouteOption(options.route);
@@ -1683,4 +1692,9 @@ function checkShapes(
       );
     }
   }
+}
+
+/** The fields of an object that are not undefined (undefined means "keep the current value"). */
+function definedFields<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 }

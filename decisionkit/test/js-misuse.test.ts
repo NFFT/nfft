@@ -313,3 +313,41 @@ describe('route targets of the wrong kind', () => {
     expect(thrown(() => build({ providers: providers(), route: [spec] })).message).toBe('invalid target an object');
   });
 });
+
+describe('option objects themselves', () => {
+  it('decide()/ask() options that are not objects are rejected; null means no options', async () => {
+    const client = build({ providers: providers() });
+    expect((await rejected(client.decide(ask, 'fast' as never))).message).toBe('decide() options must be an object, got "fast"');
+    expect((await rejected(client.ask('x', q.boolean('?'), 5 as never))).message).toBe('ask() options must be an object, got 5');
+    await expect(client.decide(ask, null as never)).resolves.toMatchObject({ provider: 'a' });
+  });
+
+  it('configure() needs an object; undefined fields, even of settings it cannot change, mean unchanged', () => {
+    const client = build({ providers: providers() });
+    expect(thrown(() => client.configure(null as never)).message).toBe('configure() takes an object of settings, got null');
+    expect(() => client.configure({ route: undefined, allowRefusals: undefined, timeoutMs: undefined } as never)).not.toThrow();
+    expect(() => client.configure({ route: ['a'] } as never)).toThrow(/use the dedicated method/);
+  });
+
+  it('createMockProvider(null) is a configuration error', () => {
+    expect(thrown(() => createMockProvider(null as never)).message).toBe('createMockProvider() takes an options object, got null');
+  });
+});
+
+describe('updateProvider merges like configure()', () => {
+  it('an undefined field keeps its value (apiKey: undefined does not drop the key)', async () => {
+    const seen: (string | null)[] = [];
+    const client = build({
+      providers: { j: { type: 'jev', apiKey: 'k1' } },
+      retry: { maxRetries: 0 },
+      fetch: async (_url: string, init: RequestInit) => {
+        seen.push(new Headers(init.headers).get('authorization'));
+        return new Response(JSON.stringify({ model: 'm', answers: { spam: { type: 'noul', noul: 0.9 } } }), { headers: { 'content-type': 'application/json' } });
+      },
+    });
+    client.updateProvider('j', { apiKey: undefined, defaultModel: 'jev-2' });
+    const result = await client.decide(ask);
+    expect(result.target).toBe('j/jev-2');
+    expect(seen).toEqual(['Bearer k1']);
+  });
+});

@@ -172,6 +172,9 @@ export function defaultAnswers(request: PreparedRequest): Record<string, Provide
 const MOCK_OPTION_KEYS = keysOf<MockProviderOptions>()(['name', 'defaultModel', 'limits', 'respond', 'failures', 'latencyMs']);
 
 export function createMockProvider(options: MockProviderOptions = {}): MockProvider {
+  if (typeof options !== 'object' || options === null) {
+    throw new DecisionError({ code: 'configuration', message: `createMockProvider() takes an options object, got ${options === null ? 'null' : typeof options}` });
+  }
   const queue: MockFailure[] = [...(options.failures ?? [])];
   const calls: MockCall[] = [];
   const name = options.name ?? 'mock';

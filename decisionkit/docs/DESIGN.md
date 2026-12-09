@@ -106,9 +106,10 @@ validation, limits), and only then on the wire. `undefined` never switches
 anything off (options are often read from env vars that may be unset): in the
 config and per call it means the default, in `configure()` "unchanged". "None"
 is spelled explicitly: `Infinity` for time budgets, `false` for `escalate` /
-`hedge`, `[]` for fallbacks. `null` is rejected for every known option (client config, `configure()`,
+`hedge`, `[]` for fallbacks. `null` is rejected as the value of every known option (client config, `configure()`,
 call options, provider options, route targets, questions) rather than guessed at: it reads as "none" to some and "unset" to
-others. The types say the same: every optional field of
+others. A `null` options *object* (`decide(request, null)` from JS) is
+unambiguous and means no options. The types say the same: every optional field of
 a config, policy, provider config or call option also accepts `undefined`,
 so configs built from optional env values compile under
 `exactOptionalPropertyTypes` (`OptionalFields<T>` for the partial policies).
