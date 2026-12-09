@@ -808,6 +808,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       }
       validateCallOptions(options, via);
       prepared = prepareRequest(input, questions);
+      if (via === 'decide()') checkEscalateIds(options.escalate, questions);
       targets = this.resolveRouteOption(options.route);
     } catch (error) {
       return fail(toDecisionError(error));
@@ -1374,6 +1375,23 @@ type TargetOutcome =
 
 function info(result: { provider: string; model: string; target: string }): TargetInfo {
   return { label: result.target, provider: result.provider, model: result.model };
+}
+
+/**
+ * A per-call `escalate.questions` is written for this request, so an id it
+ * does not ask is a typo that would silently switch escalation off for that
+ * question. (A client-wide list may name ids that only some requests ask.)
+ */
+function checkEscalateIds(policy: DecideOptions['escalate'], questions: QuestionSet): void {
+  if (!policy || typeof policy !== 'object' || !policy.questions) return;
+  const asked = Object.keys(questions);
+  const unknown = policy.questions.filter((id) => !Object.hasOwn(questions, id));
+  if (unknown.length === 0) return;
+  const hints = unknown.map((id) => suggest(id, asked)).filter((h) => h !== undefined);
+  throw configError(
+    `escalate.questions lists ${unknown.map((id) => JSON.stringify(id)).join(', ')}, which this request does not ask` +
+      `${hints.length ? ` (did you mean ${hints.map((h) => JSON.stringify(h)).join(', ')}?)` : ''}; asked: ${asked.join(', ')}`,
+  );
 }
 
 function shouldEscalate(policy: EscalationPolicy, result: UntypedDecisionResult): boolean {

@@ -350,3 +350,38 @@ describe('resetCircuits matches what disable() names', () => {
     expect(states()).toEqual({ 'or/vendor': 'closed', 'or/vendor/model-x': 'closed' });
   });
 });
+
+describe('per-call escalate.questions', () => {
+  const setup = () => {
+    const a = createMockProvider({ respond: () => ({ damaged: answer.boolean(0.55) }) });
+    const b = createMockProvider();
+    return { a, b, client: createDecisionClient({ providers: { a, b }, route: ['a', 'b'] }) };
+  };
+  const req = { input: 'x', questions: { damaged: q.boolean('Damaged?') } };
+
+  it('rejects an id the request does not ask, with a hint, before any call', async () => {
+    const { a, client } = setup();
+    const err = await client.decide(req, { escalate: { minConfidence: 0.8, questions: ['damagd'] } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DecisionError);
+    expect(err).toMatchObject({
+      code: 'configuration',
+      message: 'escalate.questions lists "damagd", which this request does not ask (did you mean "damaged"?); asked: damaged',
+    });
+    expect(a.calls).toHaveLength(0);
+  });
+
+  it('escalates on a listed id it asks; a client-wide list may name ids a request does not ask', async () => {
+    const { b, client } = setup();
+    const r = await client.decide(req, { escalate: { minConfidence: 0.8, questions: ['damaged'] } });
+    expect(r).toMatchObject({ provider: 'b', escalated: true });
+    expect(b.calls).toHaveLength(1);
+    const wide = createDecisionClient({
+      providers: { a: createMockProvider(), b: createMockProvider() },
+      route: ['a', 'b'],
+      escalate: { minConfidence: 0.8, questions: ['damaged', 'asked-elsewhere'] },
+    });
+    await expect(wide.decide(req)).resolves.toMatchObject({ provider: 'a' });
+    // ask() has no ids of its own to list: a shared per-call policy is not checked there.
+    await expect(wide.ask('x', q.boolean('Damaged?'), { escalate: { minConfidence: 0.5, questions: ['damaged'] } })).resolves.toBeDefined();
+  });
+});

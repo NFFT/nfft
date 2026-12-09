@@ -387,8 +387,10 @@ createDecisionClient({
 ```
 
 If any (or the listed `questions`) answer's `confidence` is below the
-threshold, the next target is asked; listed ids that the request did not ask
-are ignored. A `multi` answer counts as unsure when any of its options is
+threshold, the next target is asked. In the client's policy, listed ids that
+a request does not ask are ignored (the list may cover several kinds of
+request); in `decide()`'s own options such an id is a typo and throws a
+`configuration` error. A `multi` answer counts as unsure when any of its options is
 (`max(p, 1 - p)` below the threshold), and a refusal (with `allowRefusals`)
 always does. If the next target fails or the call's deadline expires, the
 earlier answer is still returned (a caller abort still aborts). Note that confidence is not comparable across
