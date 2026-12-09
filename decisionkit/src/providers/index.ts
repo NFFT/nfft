@@ -44,6 +44,18 @@ export function createProvider(name: string, config: ProviderConfig): DecisionPr
     throw new DecisionError({ code: 'configuration', message: `Provider "${name}": config must be an object` });
   }
   const { type, ...options } = config;
+  if (type === undefined && ('decide' in config || 'limits' in config)) {
+    // An object with a decide or limits member but no type is meant as a custom
+    // provider instance; say what it lacks instead of "unknown type undefined".
+    const custom = config as { decide?: unknown; limits?: unknown };
+    const missing = (['decide', 'limits'] as const)
+      .filter((key) => typeof custom[key] !== 'function')
+      .map((key) => `${key}() (got ${show(custom[key])})`);
+    throw new DecisionError({
+      code: 'configuration',
+      message: `Provider "${name}" looks like a custom provider but ${missing.join(' and ')} ${missing.length === 1 ? 'is not a function' : 'are not functions'}; a DecisionProvider needs decide(request, context) and limits(model) methods`,
+    });
+  }
   switch (type) {
     case 'openai':
       return createOpenAIProvider(name, options as OpenAIProviderOptions);

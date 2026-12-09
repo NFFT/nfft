@@ -475,3 +475,32 @@ describe('runtime control names of the wrong kind', () => {
     expect(() => client.defineRoute('night', ['a']).useRoute('night')).not.toThrow();
   });
 });
+
+describe('incomplete custom providers', () => {
+  const build = (provider: Record<string, unknown>) => () =>
+    createDecisionClient({
+      providers: { x: provider as never },
+      route: [{ provider: 'x', model: 'm' }],
+    });
+
+  it('a provider object with decide but no limits names the missing method, not "unknown type"', () => {
+    const run = build({ decide: async () => ({}) });
+    expect(run).toThrow(DecisionError);
+    expect(run).toThrow(/"x" looks like a custom provider but limits\(\) \(got undefined\) is not a function/);
+    expect(run).not.toThrow(/unknown type/);
+  });
+
+  it('names both methods when decide is not a function and limits is missing', () => {
+    expect(build({ decide: 'nope', limits: undefined })).toThrow(
+      /decide\(\) \(got "nope"\) and limits\(\) \(got undefined\) are not functions; a DecisionProvider needs decide\(request, context\) and limits\(model\)/,
+    );
+  });
+
+  it('limits given as an object is reported as not a function', () => {
+    expect(build({ decide: async () => ({}), limits: { maxQuestions: 5 } })).toThrow(/limits\(\) \(got an object\) is not a function/);
+  });
+
+  it('a declarative config without a type still gets the list of types', () => {
+    expect(build({ apiKey: 'k' })).toThrow(/unknown type undefined/);
+  });
+});
