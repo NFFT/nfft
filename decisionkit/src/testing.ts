@@ -65,7 +65,7 @@ export type MockAnswerFor<Q> = Q extends { type: 'boolean' }
  */
 export function respondWith<const Q extends QuestionSet>(
   questions: Q,
-  answers: { [K in keyof Q]?: MockAnswerFor<Q[K]> },
+  answers: { [K in keyof Q]?: MockAnswerFor<Q[K]> | undefined },
 ): (request: PreparedRequest) => Record<string, ProviderAnswer> {
   const { plan } = prepareRequest('mock', questions);
   const byId = new Map(plan.map((p) => [p.id, p]));
