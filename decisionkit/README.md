@@ -340,7 +340,9 @@ refused.
 retries), not HTTP requests: with `maxRetries: 2`, five failed calls are 15
 failed requests. Only failures that say something about the target count
 (retryable errors, `authentication`, `permission`, `quota_exceeded`,
-`not_found`, malformed answers); a bad request does not. After `cooldownMs`
+`not_found`, malformed answers); a bad request does not: it neither adds to
+nor resets the count, though as the probe it closes the circuit (the target
+did answer). After `cooldownMs`
 one probe call is let through while other calls keep skipping the target; its
 success closes the circuit, its failure re-opens it. After `resetCircuits()`
 or `updateProvider()` (say, a rotated key), calls still in flight from before

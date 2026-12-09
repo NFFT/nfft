@@ -114,6 +114,15 @@ describe('CircuitBreaker', () => {
     expect(cb.snapshot().state).toBe('closed');
   });
 
+  it('a caller mistake between infrastructure failures neither adds to nor resets the count', () => {
+    const { cb } = setup(2);
+    cb.recordFailure(err('server'));
+    cb.recordFailure(err('invalid_request'));
+    expect(cb.snapshot()).toMatchObject({ state: 'closed', consecutiveFailures: 1 });
+    cb.recordFailure(err('server'));
+    expect(cb.snapshot().state).toBe('open');
+  });
+
   it('counts auth and quota failures (target unusable) but releasing a probe frees the slot', () => {
     const { cb, tick } = setup(1, 10);
     cb.recordFailure(err('authentication'));
