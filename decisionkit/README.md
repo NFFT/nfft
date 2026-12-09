@@ -401,7 +401,7 @@ decisions.setRoute('openai, local');             // replace everything
 decisions.defineRoute('night', ['local']);
 decisions.useRoute('night');                     // switch to a named route
 
-decisions.disable('gemini');                     // skip a provider (or 'gemini/<model>'); throws for an unknown provider
+decisions.disable('gemini');                     // skip a provider (or 'gemini/<model>'); throws for an unknown name
 decisions.enable('gemini');
 
 decisions.addProvider('backup', { type: 'openrouter' });
@@ -411,6 +411,8 @@ decisions.removeProvider('backup', { prune: true });       // and drop it from r
 decisions.configure({ retry: { maxRetries: 0 }, attemptTimeoutMs: 5000, escalate: false, hedge: { afterMs: 500 } });
 // omitted or undefined fields keep their value; escalate/hedge: false switch them off
 decisions.resetCircuits();                       // all, a provider, or one target
+// disable(), enable() and resetCircuits() throw for a provider or target they do not know
+// (a target is known once a route names it, it is the default model, or a call used it).
 
 decisions.status();
 // { routeName, route: ['jev/jev-1.14.0', …], routes, providers, disabled,

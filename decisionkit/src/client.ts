@@ -404,7 +404,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       this.providerConfigs.set(name, current);
       throw error;
     }
-    this.resetCircuits(name);
+    this.resetCircuitsOf(name);
     return this;
   }
 
@@ -432,7 +432,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     }
     this.providers.delete(name);
     this.providerConfigs.delete(name);
-    this.resetCircuits(name);
+    this.resetCircuitsOf(name);
     return this;
   }
 
@@ -453,13 +453,45 @@ export class DecisionClient<Refusals extends boolean = false> {
     return this;
   }
 
+  /**
+   * Validates a provider (`"jev"`) or target (`"jev/jev-1.14.0"`) name. A
+   * target must be known: in a route, the provider's default model, or used
+   * by an earlier call (per-call routes), so a model typo cannot pass for a
+   * kill switch either.
+   */
   private checkDisableName(providerOrTarget: string): string {
     const name = normalizeDisableName(providerOrTarget);
-    const provider = name.split('/')[0]!;
+    const slash = name.indexOf('/');
+    const provider = slash === -1 ? name : name.slice(0, slash);
     if (!this.providers.has(provider)) {
       throw configError(`unknown provider "${provider}" (known: ${[...this.providers.keys()].join(', ')})`);
     }
+    if (slash === -1) return name;
+    const known = this.knownTargets(provider);
+    if (!known.includes(name)) {
+      // Suggest on the model alone: the shared "provider/" prefix says nothing.
+      const model = suggest(name.slice(slash + 1), known.map((l) => l.slice(slash + 1)));
+      const hint = model === undefined ? '' : ` (did you mean "${provider}/${model}"?)`;
+      throw configError(
+        `unknown target "${name}"${hint}; known targets of "${provider}": ${known.join(', ') || 'none'}. ` +
+          `A target is known once a route names it or a call has used it; disable("${provider}") covers every model of the provider`,
+      );
+    }
     return name;
+  }
+
+  /** Labels of the provider's targets in routes, its default model, and those calls have used. */
+  private knownTargets(provider: string): string[] {
+    const labels = new Set<string>();
+    const add = (t: ResolvedTarget) => {
+      if (t.provider === provider) labels.add(this.label(t));
+    };
+    for (const t of this.activeTargets()) add(t);
+    for (const targets of this.routes.values()) targets.forEach(add);
+    add({ provider, model: undefined });
+    for (const label of this.circuits.keys()) if (label.startsWith(`${provider}/`)) labels.add(label);
+    for (const label of this.disabled) if (label.startsWith(`${provider}/`)) labels.add(label);
+    return [...labels].filter((l) => l.includes('/'));
   }
 
   /**
@@ -524,8 +556,16 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Closes circuit breakers: all, one provider's, or one target's (`"provider/model"`). */
   resetCircuits(providerOrTarget?: string): this {
+    // Same names as disable(): a typo throws rather than resetting nothing.
+    return this.resetCircuitsOf(providerOrTarget === undefined ? undefined : this.checkDisableName(providerOrTarget));
+  }
+
+  private resetCircuitsOf(providerOrTarget: string | undefined): this {
+    // A provider name (no "/") covers its targets; a target is matched exactly
+    // (models may contain "/": "or/vendor" must not reset "or/vendor/model-x").
+    const provider = providerOrTarget !== undefined && !providerOrTarget.includes('/');
     for (const [label, breaker] of this.circuits) {
-      if (providerOrTarget === undefined || label === providerOrTarget || label.startsWith(`${providerOrTarget}/`)) {
+      if (providerOrTarget === undefined || label === providerOrTarget || (provider && label.startsWith(`${providerOrTarget}/`))) {
         breaker.reset();
       }
     }

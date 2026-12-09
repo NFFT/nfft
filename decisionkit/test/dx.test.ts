@@ -154,10 +154,25 @@ describe('mistakes fail early, with a pointer to the fix', () => {
     const client = two();
     expect(() => client.disable('gemni')).toThrow(/unknown provider "gemni" \(known: gemini, jev\)/);
     expect(() => client.enable('gemni')).toThrow(/unknown provider "gemni"/);
-    client.disable(' jev/some-model ');
-    expect(client.status().disabled).toEqual(['jev/some-model']);
-    client.enable('jev/some-model');
+    client.disable(' jev/mock-model ');
+    expect(client.status().disabled).toEqual(['jev/mock-model']);
+    client.enable('jev/mock-model');
     expect(client.status().disabled).toEqual([]);
+  });
+
+  it('a target must be known too: in a route, the default model, or used by a call', async () => {
+    const client = two();
+    expect(() => client.disable('jev/mock-modle')).toThrow(
+      /^unknown target "jev\/mock-modle" \(did you mean "jev\/mock-model"\?\); known targets of "jev": jev\/mock-model\. .*disable\("jev"\) covers every model/,
+    );
+    expect(() => client.disable('jev/other')).toThrow(/^unknown target "jev\/other"; known targets/);
+    expect(() => client.resetCircuits('jev/other')).toThrow(/unknown target "jev\/other"/);
+    expect(() => client.resetCircuits('jevv')).toThrow(/unknown provider "jevv"/);
+    // A model used through a per-call route becomes known.
+    await client.decide(request, { route: 'jev/other' });
+    client.disable('jev/other');
+    expect(client.status().disabled).toEqual(['jev/other']);
+    client.resetCircuits('jev/other').resetCircuits('jev').resetCircuits();
   });
 
   it('a mistyped route name is reported as such', async () => {
@@ -314,5 +329,24 @@ describe('types accept what dynamic code produces', () => {
     const result = await client.decide(request, { signal: maybeSignal, timeoutMs: undefined, route: undefined, requestId: undefined });
     expectTypeOf(result.answers.damaged.probability).toEqualTypeOf<number>();
     expect(result.target).toBe('p/mock-model');
+  });
+});
+
+describe('resetCircuits matches what disable() names', () => {
+  it('a target is matched exactly, a provider covers its targets, and spelling is normalised', async () => {
+    const failing = () => createMockProvider({ failures: Array(20).fill('server') });
+    const client = createDecisionClient({
+      providers: { or: failing() },
+      route: ['or/vendor', 'or/vendor/model-x'],
+      retry: { maxRetries: 0 },
+      circuitBreaker: { failureThreshold: 1, cooldownMs: 60_000 },
+    });
+    await client.decide(request).catch(() => undefined);
+    const states = () => Object.fromEntries(client.status().targets.map((t) => [t.label, t.circuit.state]));
+    expect(states()).toEqual({ 'or/vendor': 'open', 'or/vendor/model-x': 'open' });
+    client.resetCircuits(' or/vendor ');
+    expect(states()).toEqual({ 'or/vendor': 'closed', 'or/vendor/model-x': 'open' });
+    client.resetCircuits('or');
+    expect(states()).toEqual({ 'or/vendor': 'closed', 'or/vendor/model-x': 'closed' });
   });
 });
