@@ -1,5 +1,5 @@
 import { DecisionError } from './core/errors.js';
-import { checkOptionKeys, keysOf, type OptionalFields } from './core/options.js';
+import { checkOptionKeys, keysOf, show, type OptionalFields } from './core/options.js';
 import type { RetryPolicy } from './core/retry.js';
 
 /**
@@ -42,10 +42,13 @@ export function parseTarget(spec: TargetSpec): ResolvedTarget {
     return { provider, model };
   }
   if (typeof spec !== 'object' || spec === null || typeof spec.provider !== 'string' || !spec.provider.trim()) {
-    throw configError(`invalid target ${JSON.stringify(spec)}`);
+    throw configError(`invalid target ${printable(spec)}`);
   }
   // `label`, `enabled` and `circuit`: targets as events and status() describe them can be passed back.
   checkOptionKeys(`target "${spec.provider}"`, spec, TARGET_KEYS, { ignore: ['label', 'enabled', 'circuit'] });
+  if (spec.model !== undefined && typeof spec.model !== 'string') {
+    throw configError(`target "${spec.provider}": model must be a string, got ${show(spec.model)}`);
+  }
   const out: ResolvedTarget = { provider: spec.provider.trim(), model: spec.model?.trim() || undefined };
   if (spec.retry !== undefined) out.retry = spec.retry;
   if (spec.attemptTimeoutMs !== undefined) out.attemptTimeoutMs = spec.attemptTimeoutMs;
@@ -87,4 +90,13 @@ export function formatTarget(target: { provider: string; model: string | undefin
 
 export function configError(message: string): DecisionError {
   return new DecisionError({ code: 'configuration', message });
+}
+
+/** JSON for an error message, or a short description when it cannot be serialised (a cycle). */
+function printable(v: unknown): string {
+  try {
+    return JSON.stringify(v) ?? show(v);
+  } catch {
+    return show(v);
+  }
 }

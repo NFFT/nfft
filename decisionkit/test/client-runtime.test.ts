@@ -449,7 +449,7 @@ describe('validation boundaries', () => {
     ['negative delay', { retry: { initialDelayMs: -1 } }, /initialDelayMs/],
     ['NaN delay', { retry: { maxDelayMs: Number.NaN } }, /maxDelayMs/],
     ['zero chunks', { maxConcurrentChunks: 0 }, /maxConcurrentChunks/],
-    ['target attemptTimeoutMs 0', { route: [{ provider: 'a', attemptTimeoutMs: 0 }] }, /attemptTimeoutMs must be positive/],
+    ['target attemptTimeoutMs 0', { route: [{ provider: 'a', attemptTimeoutMs: 0 }] }, /^target "a\/mock-model": attemptTimeoutMs must be a positive number \(Infinity for no limit\), got 0$/],
   ])('rejects %s', (_name, extra, message) => {
     expect(make(extra)).toThrow(message);
   });

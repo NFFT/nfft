@@ -9,7 +9,7 @@ import {
 } from './core/errors.js';
 import { emit, type CallContext, type DecisionHooks, type HookErrorHandler, type TargetInfo } from './core/events.js';
 import type { FetchLike } from './core/http.js';
-import { checkOptionKeys, keysOf, suggest, type OptionalFields } from './core/options.js';
+import { checkOptionKeys, keysOf, show, suggest, type OptionalFields } from './core/options.js';
 import { resolveRetryPolicy, retryDelay, type RetryPolicy } from './core/retry.js';
 import { abortReason, makeTimeoutError, systemClock, type Clock, type RandomSource } from './core/runtime.js';
 import { finalizeAnswers } from './finalize.js';
@@ -645,9 +645,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       const label = this.label(t);
       if (seen.has(label)) throw configError(`route lists ${label} twice`);
       seen.add(label);
-      if (t.attemptTimeoutMs !== undefined && !(t.attemptTimeoutMs > 0)) {
-        throw configError(`target "${formatTarget(t)}": attemptTimeoutMs must be positive`);
-      }
+      positive(`target "${label}": attemptTimeoutMs`, t.attemptTimeoutMs, true);
       if (t.retry !== undefined) {
         checkShapes(`target "${label}"`, { retry: t.retry });
         checkOptionKeys(`target "${label}": retry`, t.retry, RETRY_KEYS);
@@ -1617,7 +1615,6 @@ const ERROR_CODES = Object.keys({
 } satisfies Record<DecisionErrorCode, 0>);
 
 const isPlainObject = (v: unknown): v is object => isPlainObjectLike(v) && !Array.isArray(v);
-const show = (v: unknown): string => (typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) ? 'an array' : v === null ? 'null' : typeof v === 'object' ? 'an object' : String(v));
 
 function isAbortSignal(v: unknown): v is AbortSignal {
   return isPlainObjectLike(v) && typeof (v as AbortSignal).aborted === 'boolean' && typeof (v as AbortSignal).addEventListener === 'function';

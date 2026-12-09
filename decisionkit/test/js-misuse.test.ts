@@ -289,3 +289,27 @@ describe('numbers read from env vars', () => {
     expect(thrown(() => build({ providers: providers(), ...config })).message).toBe(message);
   });
 });
+
+describe('route targets of the wrong kind', () => {
+  it('a target attemptTimeoutMs given as a string is rejected, not silently switched off', () => {
+    expect(thrown(() => build({ providers: providers(), route: [{ provider: 'a', attemptTimeoutMs: '50' }] })).message).toBe(
+      'target "a/mock-model": attemptTimeoutMs must be a positive number (Infinity for no limit), got "50"',
+    );
+  });
+
+  it('a target model that is not a string is a configuration error, at construction and per call', async () => {
+    expect(thrown(() => build({ providers: providers(), route: [{ provider: 'a', model: 5 }] }))).toMatchObject({
+      code: 'configuration',
+      message: 'target "a": model must be a string, got 5',
+    });
+    const client = build({ providers: providers() });
+    const error = await rejected(client.decide(ask, { route: [{ provider: 'a', model: 5 }] } as never));
+    expect(error).toMatchObject({ code: 'configuration', message: 'target "a": model must be a string, got 5' });
+  });
+
+  it('a target object with a cycle is reported, not a crash in the error message', () => {
+    const spec: Record<string, unknown> = { provider: 7 };
+    spec['self'] = spec;
+    expect(thrown(() => build({ providers: providers(), route: [spec] })).message).toBe('invalid target an object');
+  });
+});
