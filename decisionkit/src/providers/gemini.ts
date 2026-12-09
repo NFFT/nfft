@@ -347,9 +347,6 @@ function decodeUsage(value: unknown): Usage | undefined {
  *  - 400 `FAILED_PRECONDITION` → `permission` (unsupported user location, or
  *    free tier unavailable without billing: an account/region problem that
  *    no change to the request fixes, but another provider might).
- *  - 429 carrying RetryInfo → `rate_limited`, even though Gemini's standard
- *    429 text ("…check your plan and billing details") would otherwise look
- *    like a non-retryable quota error. The server's own retry advice wins.
  *  - 400 naming a safety block → `content_blocked` (see {@link SAFETY_BLOCK}).
  */
 function geminiError(res: HttpResponse, provider: string, model: string): DecisionError {
@@ -358,7 +355,6 @@ function geminiError(res: HttpResponse, provider: string, model: string): Decisi
   if (res.status === 400 && errorInfoReasons(res.body).includes('API_KEY_INVALID')) code = 'authentication';
   else if (res.status === 400 && error.providerCode === 'FAILED_PRECONDITION') code = 'permission';
   else if (res.status === 400 && namesSafetyBlock(error, res.body)) code = 'content_blocked';
-  else if (res.status === 429 && error.retryAfterMs !== undefined) code = 'rate_limited';
   if (code === undefined || code === error.code) return error;
   return new DecisionError({
     code,
