@@ -119,6 +119,16 @@ describe('AllTargetsFailedError', () => {
     expect(skipsOnly.lastError).toBe(skip);
   });
 
+  it('prefers a cancelled attempt over a later skip, and a real failure over both', () => {
+    const cancelled = err('aborted', 'hedge cancelled');
+    const skip = err('disabled', 'off');
+    expect(new AllTargetsFailedError([attempt('a', 1, cancelled), attempt('b', 0, skip, { skipped: true })]).lastError).toBe(cancelled);
+    const real = err('server', 'HTTP 500');
+    expect(
+      new AllTargetsFailedError([attempt('a', 1, real), attempt('b', 1, cancelled), attempt('c', 0, skip, { skipped: true })]).lastError,
+    ).toBe(real);
+  });
+
   it('has no lastError or cause when no attempt recorded an error', () => {
     const error = new AllTargetsFailedError([attempt('a', 1)]);
     expect(error.lastError).toBeUndefined();
