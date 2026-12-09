@@ -673,6 +673,7 @@ npm run typecheck   # strict tsc incl. type-level tests
 npm run build       # dist/
 npm run check       # all of the above
 npm run test:pack   # pack, install into a scratch app, import + type-check the published build
+                    # (also runs it under Bun and Deno when they are installed)
 npm run test:live   # opt-in: real endpoints for every provider whose key is set (see test/live)
 ```
 

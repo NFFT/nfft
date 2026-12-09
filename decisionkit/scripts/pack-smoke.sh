@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Packs the library, installs the tarball into a throwaway consumer project and
 # checks that it works as a dependency: ESM import of both entry points at
-# runtime, and type-checking against the published .d.ts files (NodeNext).
+# runtime, and type-checking against the published .d.ts files (NodeNext and
+# Bundler resolution); also under Bun and Deno when they are installed.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,3 +61,14 @@ cat > tsconfig.bundler.json <<'JSON'
 JSON
 node_modules/typescript/bin/tsc -p tsconfig.bundler.json
 echo 'ok types (NodeNext, Bundler)'
+
+# Other runtimes, when installed: the same app runs (and, for Deno, type-checks)
+# from the installed package. Skipped silently where the runtime is missing.
+if command -v bun >/dev/null 2>&1; then
+  bun run app.ts | sed 's/^/bun: /'
+fi
+if command -v deno >/dev/null 2>&1; then
+  echo '{ "nodeModulesDir": "manual" }' > deno.json
+  deno check app.ts
+  deno run --allow-read --allow-env app.ts | sed 's/^/deno: /'
+fi
