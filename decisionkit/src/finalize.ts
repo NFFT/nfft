@@ -50,6 +50,21 @@ export function finalizeAnswers(
   raw: Readonly<Record<string, ProviderAnswer>>,
   ctx: FinalizeContext,
 ): { answers: Record<string, Answer | RefusalAnswer>; refusals: string[] } {
+  try {
+    return finalize(plan, raw, ctx);
+  } catch (error) {
+    if (error instanceof DecisionError) throw error;
+    // A shape no check foresaw (a custom provider's answers are not validated
+    // up front): still the provider's malformed answer, not a network failure.
+    throw bad(ctx, `malformed answers (${error instanceof Error ? error.message : String(error)})`);
+  }
+}
+
+function finalize(
+  plan: readonly QuestionPlan[],
+  raw: Readonly<Record<string, ProviderAnswer>>,
+  ctx: FinalizeContext,
+): { answers: Record<string, Answer | RefusalAnswer>; refusals: string[] } {
   const answers: Record<string, Answer | RefusalAnswer> = {};
   const refusals: string[] = [];
 
@@ -114,6 +129,10 @@ export function finalizeAnswers(
       answers[item.id] = result;
     } else if (answer.type === 'choice' && item.question.type === 'choice') {
       const options = item.question.options.map((o) => o.value);
+      const given: unknown = answer.probabilities;
+      if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+        throw bad(ctx, `question "${item.id}": choice answer has no probabilities object`);
+      }
       const known = new Set(options);
       const probabilities: Record<string, number> = {};
       let present = 0;
@@ -130,7 +149,9 @@ export function finalizeAnswers(
       // An unknown option more likely than every requested one means the
       // answer is about something else: reject it rather than promote a
       // runner-up. Small leftovers on unknown keys only warn.
-      const topKnown = Math.max(0, ...options.map((v) => probabilities[v] ?? 0));
+      // A loop, not Math.max(...): option lists may be long (limits can raise them).
+      let topKnown = 0;
+      for (const v of options) topKnown = Math.max(topKnown, probabilities[v] ?? 0);
       const outranking = unknown.find((k) => {
         const p = own(answer.probabilities, k);
         return typeof p === 'number' && p > topKnown;
@@ -158,6 +179,9 @@ export function finalizeAnswers(
       answers[item.id] = result;
     } else if (answer.type === 'score' && item.question.type === 'score') {
       const levels = item.question.levels;
+      if (!Array.isArray(answer.probabilities)) {
+        throw bad(ctx, `question "${item.id}": score answer has no probabilities array`);
+      }
       if (answer.probabilities.length > levels.length) {
         throw bad(ctx, `question "${item.id}": ${answer.probabilities.length} level probabilities for ${levels.length} levels`);
       }

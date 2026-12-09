@@ -81,7 +81,8 @@ export function respondWith<const Q extends QuestionSet>(
       const values = item.parts.map(([, v]) => v);
       if (!raw) checkPerOption(id, value, values, `{ ${JSON.stringify(values[0])}: 0.9 }`);
       item.parts.forEach(([subId, v]) => {
-        out[subId] = raw ?? answer.boolean((value as Record<string, number>)[v] ?? 0);
+        const given = value as Record<string, number | undefined>;
+        out[subId] = raw ?? answer.boolean((Object.hasOwn(given, v) ? given[v] : undefined) ?? 0);
       });
     } else if (raw) {
       out[id] = raw;
@@ -288,7 +289,8 @@ function checkProduced(name: string, request: PreparedRequest, produced: Record<
   const asked = request.questions.map(([id]) => id);
   for (const id of Object.keys(produced)) {
     if (asked.includes(id)) continue;
-    const parts = asked.filter((a) => a.startsWith(`${id}[`));
+    // Only unanswered parts: a literal id such as "a[1]" that is answered is not a mistake.
+    const parts = asked.filter((a) => a.startsWith(`${id}[`) && !Object.hasOwn(produced, a));
     const unanswered = asked.filter((a) => !Object.hasOwn(produced, a));
     const near = chunked ? undefined : suggest(id, unanswered);
     const problem = parts.length
@@ -305,8 +307,15 @@ function checkProduced(name: string, request: PreparedRequest, produced: Record<
   }
 }
 
+/** A full ProviderResponse, not an answers map that happens to answer questions named "answers" and "raw". */
 function isResponse(value: unknown): value is ProviderResponse {
-  return typeof value === 'object' && value !== null && 'answers' in value && 'raw' in value;
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'answers' in value &&
+    'raw' in value &&
+    !isProviderAnswer((value as { answers: unknown }).answers)
+  );
 }
 
 // ---------------------------------------------------------------------------
