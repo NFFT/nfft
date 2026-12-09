@@ -665,8 +665,9 @@ function parseAnswer(
       const levels = question.levels.length;
       const score = finiteNumber(raw['score']);
       const probs = raw['probabilities'];
-      // `{ "0": p0, "1": p1, … }`, keyed by level label (the request sends the
-      // levels as labels), or a plain array from some servers.
+      // `{ "0": p0, "1": p1, … }` by index (the protocol), or keyed by the
+      // criterion as sent ("label" or "label: description"), or a plain array
+      // from some servers. A numeric key is always an index.
       const entries: Array<[string, unknown]> | undefined = Array.isArray(probs)
         ? probs.map((p, i) => [String(i), p])
         : isRecord(probs)
@@ -678,7 +679,9 @@ function parseAnswer(
       const probabilities = new Array<number>(levels).fill(0);
       const seen = new Set<number>();
       for (const [key, value] of entries) {
-        const index = /^\d+$/.test(key) ? Number(key) : question.levels.findIndex((l) => l.label === key);
+        const index = /^\d+$/.test(key)
+          ? Number(key)
+          : question.levels.findIndex((l) => l.label === key || labelWithDescription(l.label, l.description) === key);
         if (index < 0 || index >= levels) throw fail(`score answer for "${id}" has an unknown level "${key}".`);
         if (seen.has(index)) throw fail(`score answer for "${id}" gives level ${index} twice.`);
         seen.add(index);

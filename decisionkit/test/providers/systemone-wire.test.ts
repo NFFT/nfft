@@ -252,6 +252,17 @@ describe('system one wire: response decoding', () => {
     expect(s.answers['u']).toStrictEqual({ type: 'score', probabilities: [0, 0, 1] });
   });
 
+  it('score keys may be the criteria as sent: a label, or "label: description"; numeric keys are indices', async () => {
+    const described: PreparedRequest = {
+      input: oneBool.input,
+      questions: [['u', { type: 'score', instructions: 'Urgent?', levels: [{ label: 'low', description: 'can wait' }, { label: 'high' }] }]],
+    };
+    const byCriterion = await decode({ u: { type: 'score', probabilities: { 'low: can wait': 0.3, high: 0.7 } } }, described);
+    expect(byCriterion.answers['u']).toStrictEqual({ type: 'score', probabilities: [0.3, 0.7] });
+    const byLabel = await decode({ u: { type: 'score', probabilities: { low: 0.4, high: 0.6 } } }, described);
+    expect(byLabel.answers['u']).toStrictEqual({ type: 'score', probabilities: [0.4, 0.6] });
+  });
+
   it('reports usage per field, with a total only when both counts are known', async () => {
     const usage = async (u: unknown) => (await decode({ spam: { type: 'noul', noul: 0.4 } }, oneBool, { usage: u })).usage;
     expect(await usage({ input_tokens: 5, output_tokens: null })).toStrictEqual({ inputTokens: 5 });
