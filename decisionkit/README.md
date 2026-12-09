@@ -332,7 +332,9 @@ failed requests. Only failures that say something about the target count
 (retryable errors, `authentication`, `permission`, `quota_exceeded`,
 `not_found`, malformed answers); a bad request does not. After `cooldownMs`
 one probe call is let through while other calls keep skipping the target; its
-success closes the circuit, its failure re-opens it.
+success closes the circuit, its failure re-opens it. After `resetCircuits()`
+or `updateProvider()` (say, a rotated key), calls still in flight from before
+do not count against the fresh circuit.
 
 A provider that ignores its abort signal cannot stall a call: every attempt is
 raced against its timeout. A timeout raised by your own `fetch` (for example

@@ -66,7 +66,28 @@ timer. Rules that keep the two modes consistent:
   `AbortSignal` cannot stall a call. A retry backoff that would end after the
   deadline is skipped so the fallback gets the remaining time.
 - `attempts` is the audit trail: every provider round-trip exactly once, with
-  its attempt number and chunk; skips have `attempt: 0, skipped: true`.
+  its attempt number and chunk; skips have `attempt: 0, skipped: true`. A
+  target's label and model are fixed when it is launched, so events and
+  cancelled attempts name the target that ran even if `updateProvider` or
+  `removeProvider` changes the route entry meanwhile.
+- The hedge timer runs while an enabled later target exists. While every
+  later target is disabled the call waits on `enable()` instead (no timer,
+  so `afterMs: 0` cannot spin); a target enabled mid-call is hedged to at
+  the usual time, counted from the last launch.
+
+## Circuit breakers
+
+Per target, shared by all calls (src/core/circuit.ts). Closed → open after
+`failureThreshold` consecutive counting failures (`countsAgainstCircuit`);
+after `cooldownMs` one probe is admitted (half-open) while other calls skip;
+its outcome closes or re-opens the circuit. A permit the call gives back
+without an outcome (abort, hedge loser, deadline) frees the probe slot.
+
+Breakers have generations: `reset()` (also from `updateProvider`, e.g. a key
+rotation) and every opening start a new one, and outcomes of permits from an
+older generation are ignored. Without this, calls still in flight with a
+rotated-out key would fail after the reset and lock the new key out for a
+whole cooldown, and a stale request could re-open a circuit around a probe.
 
 ## Errors
 
@@ -125,8 +146,13 @@ the targets they have not reached yet.
 
 - Adapters: contract tests against an injected `fetch` with byte-level request
   assertions and real vendor error bodies (test/providers).
-- Router: virtual time (`test/helpers/clock.ts`) so retries, timeouts, hedging
-  and deadlines are deterministic and fast.
+- Router: virtual time (`ManualClock`, shipped in `decisionkit/testing` so
+  consumers can do the same) so retries, timeouts, hedging and deadlines are
+  deterministic and fast.
+- Runtime reconfiguration (test/reconfig): adversarial scenarios (hooks that
+  reconfigure mid-call, provider updates during a probe, …) and a seeded
+  fuzz of random reconfiguration from every hook across concurrent hedged
+  calls (`FUZZ_SEEDS=3000` for a deeper sweep).
 - Router model test (test/engine-model.test.ts): seeded random scenarios
   checked against a plain reference implementation of the sequential
   algorithm (exact target, escalation, duration, call counts) and against
