@@ -370,8 +370,9 @@ export function tokenCount(value: unknown): number | undefined {
 }
 
 export function mergeLimits(base: ProviderLimits, override: OptionalFields<ProviderLimits> | undefined): ProviderLimits {
-  if (!override) return base;
+  // Always a copy: each provider owns its limits, and the defaults stay intact.
   const merged: ProviderLimits = { ...base };
+  if (!override) return merged;
   for (const [k, v] of Object.entries(override)) {
     if (v !== undefined) (merged as unknown as Record<string, unknown>)[k] = v;
   }

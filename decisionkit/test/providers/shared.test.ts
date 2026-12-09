@@ -450,7 +450,9 @@ describe('response helpers', () => {
       modalities: ['text'],
       mediaUrls: false,
     };
-    expect(mergeLimits(base, undefined)).toBe(base);
+    // A copy even without overrides: each provider owns (and may mutate) its limits.
+    expect(mergeLimits(base, undefined)).toStrictEqual(base);
+    expect(mergeLimits(base, undefined)).not.toBe(base);
     const merged = mergeLimits(base, { maxChoiceOptions: 255, maxQuestions: undefined } as unknown as Partial<ProviderLimits>);
     expect(merged).toStrictEqual({ ...base, maxChoiceOptions: 255 });
     expect(base.maxChoiceOptions).toBe(26);

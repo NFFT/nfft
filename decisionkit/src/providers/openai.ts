@@ -7,7 +7,7 @@
  * the spec defines are ever sent, and optional ones only when configured.
  */
 import { DecisionError } from '../core/errors.js';
-import { firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
+import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { InputPart, LevelSpec, Usage } from '../types.js';
 import {
   buildHeaders,
@@ -39,7 +39,10 @@ export interface OpenAIProviderOptions extends BaseProviderOptions {
   organization?: string | undefined;
   /** Sent as `OpenAI-Project`. */
   project?: string | undefined;
-  /** Endpoint path joined to `baseUrl`. Default `/decisions`. */
+  /**
+   * Endpoint path appended to `baseUrl` verbatim. Default `/decisions`,
+   * which is not repeated if `baseUrl` already ends with it.
+   */
   path?: string | undefined;
   /**
    * Whether a key is mandatory (default true, or false with `compat: 'vllm'`).
@@ -109,7 +112,9 @@ export function createOpenAIProvider(name: string, options: OpenAIProviderOption
   checkProviderOptions(`provider "${name}" (openai)`, options, OPENAI_KEYS);
   const compat = options.compat ?? 'openai';
   const limits = mergeLimits(compat === 'vllm' ? VLLM_LIMITS : DEFAULT_LIMITS, options.limits);
-  const url = joinUrl(options.baseUrl ?? DEFAULT_BASE_URL, options.path ?? DEFAULT_PATH);
+  // An explicit path is taken as given; the default is merged with a base that already ends with it.
+  const base = options.baseUrl ?? DEFAULT_BASE_URL;
+  const url = options.path !== undefined ? appendPath(base, options.path) : joinUrl(base, DEFAULT_PATH);
   const requireApiKey = options.requireApiKey ?? compat === 'openai';
   const encoding: Encoding = { compat, images: limits.modalities.includes('image') };
 

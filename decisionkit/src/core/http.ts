@@ -188,10 +188,11 @@ export function redactUrl(url: string): string {
 }
 
 /**
- * Appends an endpoint path to a base URL. Segments the base already ends
- * with are not repeated, so a `baseUrl` copied with its endpoint
+ * Appends a default endpoint path to a base URL. Segments the base already
+ * ends with are not repeated, so a `baseUrl` copied with its endpoint
  * (`http://host:11434/v1/systemone`) or its version (`http://host/v1`) works
- * like the bare host: `/v1/systemone` is never sent twice.
+ * like the bare host: `/v1/systemone` is never sent twice. A `path` the user
+ * gave explicitly goes through `appendPath` instead.
  */
 export function joinUrl(base: string, path: string): string {
   const trimmed = base.replace(/\/+$/, '');
@@ -207,4 +208,12 @@ export function joinUrl(base: string, path: string): string {
     }
   }
   return `${trimmed}/${tail}`;
+}
+
+/**
+ * Appends a path verbatim (one slash between): for an explicit `path`
+ * option, which must reach gateways that map `/v1/v1/...` deliberately.
+ */
+export function appendPath(base: string, path: string): string {
+  return `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
 }

@@ -47,7 +47,7 @@ export function parseTarget(spec: TargetSpec): ResolvedTarget {
   // `label`, `enabled` and `circuit`: targets as events and status() describe them can be passed back.
   checkOptionKeys(`target "${spec.provider}"`, spec, TARGET_KEYS, { ignore: ['label', 'enabled', 'circuit'] });
   const out: ResolvedTarget = { provider: spec.provider.trim(), model: spec.model?.trim() || undefined };
-  if (spec.retry) out.retry = spec.retry;
+  if (spec.retry !== undefined) out.retry = spec.retry;
   if (spec.attemptTimeoutMs !== undefined) out.attemptTimeoutMs = spec.attemptTimeoutMs;
   return out;
 }

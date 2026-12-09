@@ -46,7 +46,7 @@ function check(tsc, dir) {
   const files = [];
   let line = 1;
   let offset = 0;
-  for (const match of readme.matchAll(/```ts( sketch)?\n([\s\S]*?)```/g)) {
+  for (const match of readme.matchAll(/```ts( sketch)?\r?\n([\s\S]*?)```/g)) {
     line += readme.slice(offset, match.index).split('\n').length - 1;
     offset = match.index;
     const startLine = line + 1; // first line of code, after the fence

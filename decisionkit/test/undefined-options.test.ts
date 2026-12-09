@@ -117,3 +117,17 @@ describe('baseUrl given with its endpoint path', () => {
     });
   }
 });
+
+describe('an explicit path is appended verbatim', () => {
+  // Gateways can map a doubled segment on purpose; only the default path is merged.
+  const cases: [string, ProviderConfig, string][] = [
+    ['systemone behind a /v1 gateway', { type: 'jev', apiKey: 'k', baseUrl: 'https://gw.corp/v1', path: '/v1/systemone', defaultModel: 'm' }, 'https://gw.corp/v1/v1/systemone'],
+    ['openai behind a /decisions gateway', { type: 'openai', apiKey: 'k', baseUrl: 'https://gw.corp/decisions', path: '/decisions' }, 'https://gw.corp/decisions/decisions'],
+    ['slashes on both sides join once', { type: 'openai', apiKey: 'k', baseUrl: 'https://gw.corp/api/', path: 'decide' }, 'https://gw.corp/api/decide'],
+  ];
+  for (const [name, config, expected] of cases) {
+    it(name, async () => {
+      expect((await capture(config)).url.split('?')[0]).toBe(expected);
+    });
+  }
+});

@@ -106,7 +106,8 @@ export function emit<K extends keyof DecisionHooks>(
   // the error handler, and an async hook's rejection must not go unhandled.
   const report = (error: unknown): void => {
     try {
-      onError?.(error, name);
+      const returned: unknown = onError?.(error, name);
+      if (isThenable(returned)) Promise.resolve(returned).then(undefined, () => {});
     } catch {
       // ignored
     }
@@ -116,11 +117,13 @@ export function emit<K extends keyof DecisionHooks>(
     if (!fn) continue;
     try {
       const returned = fn.call(h, event);
-      if (returned !== null && typeof returned === 'object' && typeof (returned as PromiseLike<unknown>).then === 'function') {
-        Promise.resolve(returned).then(undefined, report);
-      }
+      if (isThenable(returned)) Promise.resolve(returned).then(undefined, report);
     } catch (error) {
       report(error);
     }
   }
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return value !== null && typeof value === 'object' && typeof (value as PromiseLike<unknown>).then === 'function';
 }

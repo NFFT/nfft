@@ -18,7 +18,7 @@
  * OpenRouter SDK) and research/local.md (each server's own repo/docs).
  */
 import { DecisionError } from '../core/errors.js';
-import { firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
+import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { HttpResponse } from '../core/http.js';
 import type { InputPart, MediaPart, Modality, Usage } from '../types.js';
 import {
@@ -63,7 +63,10 @@ export type SystemOneImageMode =
   | 'none';
 
 export interface SystemOneProviderOptions extends BaseProviderOptions {
-  /** Endpoint path appended to `baseUrl`. Default `'/v1/systemone'`. */
+  /**
+   * Endpoint path appended to `baseUrl` verbatim. Default `'/v1/systemone'`,
+   * which is not repeated if `baseUrl` already ends with it (or with `/v1`).
+   */
   path?: string | undefined;
   /** Default `'assets'` (the Jev convention). */
   imageMode?: SystemOneImageMode | undefined;
@@ -309,7 +312,8 @@ export function createSystemOneProvider(
       provider: name,
     });
   }
-  const url = joinUrl(baseUrl, options.path ?? preset?.path ?? DEFAULT_PATH);
+  // An explicit path is taken as given; the default is merged with a base that already ends with it.
+  const url = options.path !== undefined ? appendPath(baseUrl, options.path) : joinUrl(baseUrl, preset?.path ?? DEFAULT_PATH);
   const imageMode = options.imageMode ?? preset?.imageMode ?? 'assets';
   const requireApiKey = options.requireApiKey ?? preset?.requireApiKey ?? false;
   const envKeys = options.envKeys ?? preset?.envKeys ?? [];

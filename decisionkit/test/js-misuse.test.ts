@@ -166,3 +166,115 @@ describe('hooks', () => {
     }
   });
 });
+
+describe('null for an option that has a meaning', () => {
+  // apiKey: null used to be sent as "Bearer null"; envKeys: null switched the env lookup on.
+  it.each([
+    [{ type: 'jev', apiKey: null }, 'apiKey'],
+    [{ type: 'ollama', envKeys: null }, 'envKeys'],
+    [{ type: 'openai', apiKey: 'k', baseUrl: null }, 'baseUrl'],
+  ])('provider %j is a configuration error naming the key', (provider, key) => {
+    const error = thrown(() => build({ providers: { p: provider } }));
+    expect(error.code).toBe('configuration');
+    expect(error.message).toContain(`option "${key}" is null; leave it out (or undefined) for the default`);
+  });
+
+  it('a route target with model: null is rejected', () => {
+    const error = thrown(() => build({ providers: providers(), route: [{ provider: 'a', model: null }] }));
+    expect(error.message).toMatch(/target "a": option "model" is null/);
+  });
+
+  it('a misspelled key set to null gets the typo hint, not the null message', () => {
+    expect(thrown(() => build({ providers: providers(), timeOutMs: null })).message).toMatch(
+      /config: unknown option "timeOutMs" \(did you mean "timeoutMs"\?\)/,
+    );
+  });
+});
+
+describe('route targets check retry like the config does', () => {
+  it.each([false, 0, 'fast'])('retry: %j on a target is rejected', (retry) => {
+    expect(thrown(() => build({ providers: providers(), route: [{ provider: 'a', retry }] })).message).toMatch(
+      /target "a\/mock-model"\.retry must be an object/,
+    );
+  });
+});
+
+describe('ask() options are reported as ask() options', () => {
+  it('a typo names ask() and does not offer allowRefusals', async () => {
+    const client = build({ providers: providers() });
+    const error = await rejected(client.ask('x', q.boolean('?'), { timeOutMs: 5 } as never));
+    expect(error.message).toMatch(/^ask\(\) options: unknown option "timeOutMs" \(did you mean "timeoutMs"\?\)/);
+    expect(error.message).not.toContain('allowRefusals');
+  });
+
+  it('allowRefusals explains that ask() never returns refusals', async () => {
+    const client = build({ providers: providers() });
+    const error = await rejected(client.ask('x', q.boolean('?'), { allowRefusals: true } as never));
+    expect(error.message).toContain('ask() never returns a refusal; use decide() to receive refusals');
+  });
+});
+
+describe('config hooks', () => {
+  it('a non-object in the hooks list names config.hooks, not on()', () => {
+    const error = thrown(() => build({ providers: providers(), hooks: [{}, undefined] }));
+    expect(error.message).toMatch(/^config\.hooks must be a hooks object or a list of them.*got undefined in the list/);
+  });
+
+  it('framework lifecycle methods on a class instance pass; a near miss of a hook name is still caught', () => {
+    class Service {
+      onModuleInit(): void {}
+      onApplicationShutdown(): void {}
+      onSuccess(): void {}
+    }
+    expect(() => build({ providers: providers(), hooks: new Service() })).not.toThrow();
+    class Typo {
+      onSucess(): void {}
+    }
+    expect(thrown(() => build({ providers: providers(), hooks: new Typo() })).message).toMatch(
+      /hooks: unknown option "onSucess" \(did you mean "onSuccess"\?\)/,
+    );
+    // An own onX function on a plain object is still checked strictly.
+    expect(thrown(() => build({ providers: providers(), hooks: { onDone() {} } })).message).toMatch(/unknown option "onDone"/);
+  });
+
+  it('an async onHookError that rejects never becomes an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    let reported = 0;
+    try {
+      const client = build({
+        providers: providers(),
+        hooks: { onSuccess: () => { throw new Error('hook down'); } },
+        onHookError: async () => {
+          reported++;
+          throw new Error('error sink down too');
+        },
+      });
+      await client.decide(ask);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(reported).toBe(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});
+
+describe('question types are looked up safely', () => {
+  it.each(['constructor', 'toString', '__proto__'])('type %j is an unknown question type', async (type) => {
+    const client = build({ providers: providers() });
+    const error = await rejected(client.decide({ input: 'x', questions: { a: { type, instructions: '?' } as never } }));
+    expect(error.code).toBe('invalid_request');
+    expect(error.message).toMatch(/unknown question type/);
+  });
+});
+
+describe('mock provider limits', () => {
+  it('each mock owns a mutable copy of its limits', () => {
+    const a = createMockProvider();
+    const b = createMockProvider();
+    expect(Object.isFrozen(a.limits("m"))).toBe(false);
+    expect(a.limits("m")).not.toBe(b.limits("m"));
+  });
+});

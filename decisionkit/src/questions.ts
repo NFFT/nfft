@@ -208,7 +208,9 @@ export function prepareRequest(input: DecisionInput, questions: QuestionSet): Pr
     if ((question as { type?: unknown }).type === undefined && looksLikeQuestionSet(question)) {
       throw invalid(`${where}: expected one question but got a set of questions (${Object.keys(question).join(', ')}); ask() takes one question, decide() takes a set`);
     }
-    const known = QUESTION_KEYS[(question as { type?: unknown }).type as Question['type']];
+    const type = (question as { type?: unknown }).type;
+    // hasOwn: a type such as "constructor" must not find Object.prototype members.
+    const known = typeof type === 'string' && Object.hasOwn(QUESTION_KEYS, type) ? QUESTION_KEYS[type as Question['type']] : undefined;
     if (known) checkOptionKeys(where, question, known, { code: 'invalid_request' });
     const instructions = requireInstructions(question, where);
     switch (question?.type) {

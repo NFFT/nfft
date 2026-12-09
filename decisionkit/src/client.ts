@@ -211,10 +211,11 @@ export class DecisionClient<Refusals extends boolean = false> {
    */
   constructor(config: DecisionClientConfig<Refusals>) {
     if (typeof config !== 'object' || config === null) throw configError('config must be an object');
+    // checkShapes first: its null message names the ways to switch things off.
+    checkShapes('config', config, CONFIG_KEYS);
     checkOptionKeys('config', config, CONFIG_KEYS, {
       advice: { fallbacks: "fallbacks follow the primary in `route`: route: ['primary', 'fallback']" },
     });
-    checkShapes('config', config);
     checkPolicyKeys('config', config);
     this.clock = config.clock ?? systemClock;
     this.random = config.random ?? Math.random;
@@ -264,7 +265,14 @@ export class DecisionClient<Refusals extends boolean = false> {
     }
 
     const hooks = config.hooks;
-    if (hooks) for (const h of Array.isArray(hooks) ? hooks : [hooks as DecisionHooks]) this.on(h);
+    if (hooks) {
+      for (const h of Array.isArray(hooks) ? hooks : [hooks as DecisionHooks]) {
+        if (typeof h !== 'object' || h === null) {
+          throw configError(`config.hooks must be a hooks object or a list of them, e.g. { onFailure(event) { … } }; got ${show(h)}${Array.isArray(hooks) ? ' in the list' : ''}`);
+        }
+        this.on(h);
+      }
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -307,7 +315,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     question: Qn,
     options: Omit<DecideOptions, 'allowRefusals'> = {},
   ): Promise<AnswerFor<Qn>> {
-    const result = await this.execute(input, { answer: question }, { ...options, allowRefusals: false });
+    const result = await this.execute(input, { answer: question }, options, undefined, 'ask()');
     return result.answers['answer'] as AnswerFor<Qn>;
   }
 
@@ -468,11 +476,11 @@ export class DecisionClient<Refusals extends boolean = false> {
         );
       }
     }
+    checkShapes('configure()', patch, PATCH_KEYS);
     checkOptionKeys('configure()', patch, PATCH_KEYS, {
       // route, providers, … are rejected above with their dedicated methods named.
       advice: { fallbacks: 'use setFallbacks()' },
     });
-    checkShapes('configure()', patch);
     checkPolicyKeys('configure()', patch);
     const next: DecisionClientSettings = { ...this.settings };
     if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
@@ -495,11 +503,17 @@ export class DecisionClient<Refusals extends boolean = false> {
       throw configError('on() takes a hooks object, e.g. on({ onSuccess(event) { … }, onFailure(event) { … } })');
     }
     // Hooks objects are often class instances with fields and helpers of their
-    // own: only functions named like a hook (`onX`, or a near miss of a hook
-    // name such as `onsuccess`) are checked, methods included.
+    // own: only functions named like a hook are checked. An own `onX` function
+    // is checked; a method (inherited, as in a class) only when it is a near
+    // miss of a hook name, so framework lifecycle methods such as NestJS's
+    // `onModuleInit` pass.
     checkOptionKeys('hooks', hooks, HOOK_KEYS, {
       inherited: true,
-      applies: (key, value) => typeof value === 'function' && (/^on[A-Z]/.test(key) || (/^on/i.test(key) && suggest(key, HOOK_KEYS) !== undefined)),
+      applies: (key, value) => {
+        if (typeof value !== 'function' || !/^on/i.test(key)) return false;
+        const nearMiss = suggest(key, HOOK_KEYS) !== undefined;
+        return Object.hasOwn(hooks, key) ? /^on[A-Z]/.test(key) || nearMiss : nearMiss;
+      },
     });
     this.hooks.push(hooks);
     return () => {
@@ -660,6 +674,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     questions: QuestionSet,
     options: DecideOptions,
     request?: object,
+    via: 'decide()' | 'ask()' = 'decide()',
   ): Promise<DecisionResult<QuestionSet, Record<string, Answer | RefusalAnswer>>> {
     options ??= {};
     const started = this.clock.now();
@@ -685,7 +700,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       }
       // Call options put on the request by mistake would otherwise be lost.
       checkOptionKeys('decide() request', request, REQUEST_KEYS, { advice: MISPLACED_CALL_OPTIONS });
-      validateCallOptions(options);
+      validateCallOptions(options, via);
       prepared = prepareRequest(input, questions);
       targets = this.resolveRouteOption(options.route);
     } catch (error) {
@@ -693,7 +708,8 @@ export class DecisionClient<Refusals extends boolean = false> {
     }
 
     const escalate = options.escalate === false ? undefined : (options.escalate ?? settings.escalate);
-    const allowRefusals = options.allowRefusals ?? settings.allowRefusals;
+    // ask() returns one answer, never a refusal: a refusal falls back like a failure.
+    const allowRefusals = via === 'ask()' ? false : (options.allowRefusals ?? settings.allowRefusals);
     const timeoutMs = options.timeoutMs ?? settings.timeoutMs;
 
     // Overall deadline, linked with the caller's signal. A non-finite budget means none.
@@ -1169,9 +1185,10 @@ export class DecisionClient<Refusals extends boolean = false> {
 }
 
 /**
- * Shorthand for `new DecisionClient(config)`. The first overload keeps
- * `allowRefusals: undefined` (or `false`, or absent) typed as no refusals:
- * inference alone would widen it to `boolean`.
+ * Creates a client; prefer it to `new DecisionClient(config)`. Its first
+ * overload keeps `allowRefusals: undefined` (or `false`, or absent) typed as
+ * no refusals, where the constructor's inference widens an explicit
+ * `allowRefusals: undefined` to `boolean` (write `new DecisionClient<false>(…)`).
  */
 export function createDecisionClient(config: DecisionClientConfig<false>): DecisionClient<false>;
 export function createDecisionClient<Refusals extends boolean>(config: DecisionClientConfig<Refusals>): DecisionClient<Refusals>;
@@ -1385,12 +1402,16 @@ function positive(name: string, v: number | undefined, allowUndefined = false): 
   if (typeof v !== 'number' || !(v > 0)) throw configError(`${name} must be a positive number`);
 }
 
-function validateCallOptions(o: DecideOptions): void {
-  checkOptionKeys('decide() options', o, CALL_KEYS);
-  checkShapes('decide() options', o);
-  checkPolicyKeys('decide() options', o);
+function validateCallOptions(o: DecideOptions, via: 'decide()' | 'ask()' = 'decide()'): void {
+  const where = `${via} options`;
+  const known = via === 'ask()' ? ASK_KEYS : CALL_KEYS;
+  checkShapes(where, o, known);
+  checkOptionKeys(where, o, known, {
+    advice: { allowRefusals: 'ask() never returns a refusal; use decide() to receive refusals' },
+  });
+  checkPolicyKeys(where, o);
   if (o.signal !== undefined && !isAbortSignal(o.signal)) {
-    throw configError(`decide() options.signal must be an AbortSignal (e.g. controller.signal), got ${show(o.signal)}`);
+    throw configError(`${where}.signal must be an AbortSignal (e.g. controller.signal), got ${show(o.signal)}`);
   }
   positive('timeoutMs', o.timeoutMs, true);
   positive('attemptTimeoutMs', o.attemptTimeoutMs, true);
@@ -1480,6 +1501,7 @@ const CALL_KEYS = keysOf<DecideOptions>()([
   'metadata',
 ]);
 const REQUEST_KEYS = keysOf<DecisionRequest<QuestionSet>>()(['input', 'questions']);
+const ASK_KEYS = CALL_KEYS.filter((key) => key !== 'allowRefusals');
 const MISPLACED_CALL_OPTIONS = Object.fromEntries(CALL_KEYS.map((key) => [key, 'call options go in the second argument: decide(request, { ... })']));
 const RETRY_KEYS = keysOf<RetryPolicy>()(['maxRetries', 'initialDelayMs', 'maxDelayMs', 'multiplier', 'jitter', 'maxRetryAfterMs']);
 const CIRCUIT_KEYS = keysOf<CircuitBreakerPolicy>()(['enabled', 'failureThreshold', 'cooldownMs']);
@@ -1543,10 +1565,12 @@ function isPlainObjectLike(v: unknown): v is object {
 function checkShapes(
   where: string,
   o: { retry?: unknown; circuitBreaker?: unknown; escalate?: unknown; hedge?: unknown; fallbackOn?: unknown; allowRefusals?: unknown },
+  known?: readonly string[],
 ): void {
   // null is not "none" here: `undefined` means the default, `Infinity` / `false` / `[]` mean none.
+  // An unknown key set to null is left to checkOptionKeys, whose message carries the typo hint.
   for (const [key, value] of Object.entries(o)) {
-    if (value === null) {
+    if (value === null && (known === undefined || known.includes(key))) {
       throw configError(`${where}.${key} is null: leave it out (or undefined) for the default; Infinity, false or [] switch things off`);
     }
   }

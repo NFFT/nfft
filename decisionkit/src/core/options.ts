@@ -35,11 +35,18 @@ export interface OptionKeyCheck {
  * object literals, but not in objects built at runtime or in JavaScript,
  * where a typo such as `baseURL` or `timeOutMs` would otherwise be silently
  * ignored. Keys whose value is `undefined` are ignored like every
- * `undefined` option.
+ * `undefined` option; a known key set to `null` is rejected.
  */
 export function checkOptionKeys(where: string, value: unknown, known: readonly string[], check: OptionKeyCheck = {}): void {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
   for (const [key, v] of ownAndInheritedEntries(value, check.inherited ?? false)) {
+    if (v === null && known.includes(key)) {
+      // null is neither "default" nor "none" (apiKey: null would be sent as "Bearer null").
+      throw new DecisionError({
+        code: check.code ?? 'configuration',
+        message: `${where}: option "${key}" is null; leave it out (or undefined) for the default`,
+      });
+    }
     if (v === undefined || known.includes(key) || check.ignore?.includes(key)) continue;
     if (check.applies && !check.applies(key, v)) continue;
     const advice = check.advice?.[key];
