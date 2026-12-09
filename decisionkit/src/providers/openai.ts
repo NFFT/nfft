@@ -34,22 +34,22 @@ import type {
 
 export interface OpenAIProviderOptions extends BaseProviderOptions {
   /** Sent as `OpenAI-Organization`. */
-  organization?: string;
+  organization?: string | undefined;
   /** Sent as `OpenAI-Project`. */
-  project?: string;
+  project?: string | undefined;
   /** Endpoint path joined to `baseUrl`. Default `/decisions`. */
-  path?: string;
+  path?: string | undefined;
   /**
    * Whether a key is mandatory (default true, or false with `compat: 'vllm'`).
    * Set false for keyless local OpenAI-compatible servers: no `Authorization`
    * header is sent unless `apiKey` is given, and `OPENAI_API_KEY` is *not*
    * read, so a real OpenAI key never leaks to a third-party endpoint.
    */
-  requireApiKey?: boolean;
+  requireApiKey?: boolean | undefined;
   /** Opaque end-user id (`safety_identifier`, ≤128 chars). Not sent with `compat: 'vllm'`. */
-  safetyIdentifier?: string;
+  safetyIdentifier?: string | undefined;
   /** Prompt-cache partition key (`prompt_cache_key`, ≤64 chars). Not sent with `compat: 'vllm'`. */
-  promptCacheKey?: string;
+  promptCacheKey?: string | undefined;
   /**
    * Which implementation of `/v1/decisions` is on the other end.
    *
@@ -66,7 +66,7 @@ export interface OpenAIProviderOptions extends BaseProviderOptions {
    * For the Jev-shaped `/v1/systemone` endpoint of the same servers use the
    * System One provider instead.
    */
-  compat?: 'openai' | 'vllm';
+  compat?: 'openai' | 'vllm' | undefined;
 }
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';

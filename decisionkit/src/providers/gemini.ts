@@ -45,7 +45,7 @@ export interface GeminiProviderOptions extends BaseProviderOptions {
    * has no decisions route). Not appended when `baseUrl` already ends in a
    * version segment such as `/v1beta`.
    */
-  apiVersion?: string;
+  apiVersion?: string | undefined;
   /**
    * **Experimental, unconfirmed.** Call Vertex AI instead of the Gemini
    * Developer API. The route exists (`/v1beta1/projects/{p}/locations/{l}/decisions`)
@@ -59,10 +59,10 @@ export interface GeminiProviderOptions extends BaseProviderOptions {
      * `'us'` / `'eu'` use `aiplatform.{us|eu}.rep.googleapis.com`; any other
      * location `{location}-aiplatform.googleapis.com` (as in `@google/genai`).
      */
-    location?: string;
+    location?: string | undefined;
     /** OAuth2 access token (scope `cloud-platform`), sent as `Authorization: Bearer`. */
     accessToken: KeySource;
-  };
+  } | undefined;
 }
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com';

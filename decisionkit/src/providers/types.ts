@@ -1,3 +1,4 @@
+import type { OptionalFields } from '../core/options.js';
 import type { FetchLike } from '../core/http.js';
 import type { InputPart, LevelSpec, Modality, OptionSpec, Usage } from '../types.js';
 
@@ -105,13 +106,13 @@ export type KeySource = string | (() => string | undefined | Promise<string | un
 /** Options shared by every built-in provider config. */
 export interface BaseProviderOptions {
   /** Defaults to the protocol's public endpoint. */
-  baseUrl?: string;
+  baseUrl?: string | undefined;
   /** Explicit key; otherwise read from the provider's conventional env var(s). */
-  apiKey?: KeySource;
+  apiKey?: KeySource | undefined;
   /** Model used when a route target omits the model. */
-  defaultModel?: string;
+  defaultModel?: string | undefined;
   /** Extra headers sent with every request. */
-  headers?: Record<string, string>;
+  headers?: Record<string, string> | undefined;
   /** Override detected limits (e.g. a local model that only supports 26 options). */
-  limits?: Partial<ProviderLimits>;
+  limits?: OptionalFields<ProviderLimits> | undefined;
 }

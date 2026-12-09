@@ -50,7 +50,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "check": "npm run typecheck && npm test && npm run build",
+    "check": "npm run typecheck && npm test && npm run check:docs && npm run build",
+    "check:docs": "node scripts/check-readme.mjs",
     "prepack": "npm run build",
     "test:pack": "bash scripts/pack-smoke.sh",
     "test:live": "vitest run --config vitest.live.config.ts"

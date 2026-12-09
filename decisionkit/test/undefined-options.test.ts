@@ -1,0 +1,70 @@
+/**
+ * "undefined means the default" for every declarative provider option: a
+ * config read from optional env vars (`apiKey: process.env.X`) must send
+ * exactly the request the same config without those keys sends.
+ */
+import { describe, expect, it } from 'vitest';
+import { PROVIDER_TYPES, createDecisionClient, q, type DecisionClientConfig, type DecideOptions, type ProviderConfig } from '../src/index.js';
+
+const OPTIONAL_KEYS: Record<string, readonly string[]> = {
+  openai: ['baseUrl', 'apiKey', 'defaultModel', 'headers', 'limits', 'organization', 'project', 'path', 'requireApiKey', 'safetyIdentifier', 'promptCacheKey', 'compat'],
+  gemini: ['baseUrl', 'apiKey', 'defaultModel', 'headers', 'limits', 'apiVersion', 'vertex'],
+  systemone: ['baseUrl', 'apiKey', 'defaultModel', 'headers', 'limits', 'path', 'imageMode', 'requireApiKey', 'envKeys', 'longContext', 'requestIdHeaders'],
+};
+
+interface Captured {
+  url: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+async function capture(config: ProviderConfig): Promise<Captured> {
+  let seen: Captured | undefined;
+  const fetch = async (url: string, init: RequestInit) => {
+    seen = { url, headers: Object.fromEntries(new Headers(init.headers)), body: JSON.parse(String(init.body)) };
+    return new Response('{}', { status: 400 });
+  };
+  const client = createDecisionClient({ providers: { p: config }, route: ['p/some-model'], fetch, retry: { maxRetries: 0 } });
+  await client.decide({ input: 'x', questions: { a: q.boolean('A?') } }).catch(() => undefined);
+  if (!seen) throw new Error(`no request was sent for ${JSON.stringify(config)}`);
+  return seen;
+}
+
+describe('an option set to undefined behaves as if it were omitted', () => {
+  for (const type of PROVIDER_TYPES) {
+    it(type, async () => {
+      const protocol = type === 'openai' || type === 'gemini' ? type : 'systemone';
+      // The bare protocol has no endpoint of its own; every other type has a default.
+      const base = (type === 'systemone' ? { type, apiKey: 'k', baseUrl: 'http://127.0.0.1:1' } : { type, apiKey: 'k' }) as ProviderConfig;
+      const unset = OPTIONAL_KEYS[protocol]!.filter((k) => !(k in base)).map((k) => [k, undefined]);
+      const withUndefined = { ...base, ...Object.fromEntries(unset) };
+      expect(await capture(withUndefined as ProviderConfig)).toEqual(await capture(base));
+    });
+  }
+});
+
+describe('types: configs built from optional env values compile under exactOptionalPropertyTypes', () => {
+  it('client, provider, policy and call options all accept undefined', async () => {
+    const env: Record<string, string | undefined> = {};
+    const config = {
+      providers: {
+        jev: { type: 'jev', apiKey: env['TYPESAFE_API_KEY'], baseUrl: env['JEV_URL'], defaultModel: env['JEV_MODEL'], limits: { maxQuestions: undefined } },
+        local: { type: 'ollama', defaultModel: 'nimble', headers: undefined },
+        g: { type: 'gemini', apiKey: 'k', vertex: undefined, apiVersion: env['GEMINI_API_VERSION'] },
+      },
+      route: env['ROUTE'] ?? ['jev', 'local'],
+      defaultRoute: undefined,
+      retry: { maxRetries: env['RETRIES'] ? Number(env['RETRIES']) : undefined },
+      circuitBreaker: { cooldownMs: undefined },
+      attemptTimeoutMs: undefined,
+      fallbackOn: undefined,
+      hedge: env['HEDGE_MS'] ? { afterMs: Number(env['HEDGE_MS']), maxParallel: undefined } : false,
+      maxConcurrentChunks: undefined,
+      fetch: async () => new Response('{}', { status: 500 }),
+    } satisfies DecisionClientConfig;
+    const client = createDecisionClient(config);
+    const options = { retry: { maxRetries: undefined }, route: [{ provider: 'local', retry: { jitter: undefined } }] } satisfies DecideOptions;
+    await expect(client.decide({ input: 'x', questions: { a: q.boolean('A?') } }, options)).rejects.toMatchObject({ code: 'all_targets_failed' });
+    expect(client.status().settings.retry.maxRetries).toBe(2);
+  });
+});

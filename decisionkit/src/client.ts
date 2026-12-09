@@ -9,6 +9,7 @@ import {
 } from './core/errors.js';
 import { emit, type CallContext, type DecisionHooks, type HookErrorHandler, type TargetInfo } from './core/events.js';
 import type { FetchLike } from './core/http.js';
+import { checkOptionKeys, keysOf, type OptionalFields } from './core/options.js';
 import { resolveRetryPolicy, retryDelay, type RetryPolicy } from './core/retry.js';
 import { abortReason, makeTimeoutError, systemClock, type Clock, type RandomSource } from './core/runtime.js';
 import { finalizeAnswers } from './finalize.js';
@@ -56,7 +57,7 @@ export type UntypedDecisionResult = DecisionResult<QuestionSet, Record<string, A
 export interface HedgePolicy {
   afterMs: number;
   /** Maximum targets in flight at once. Default 2. */
-  maxParallel?: number;
+  maxParallel?: number | undefined;
 }
 
 export type FallbackPolicy = readonly DecisionErrorCode[] | ((error: DecisionError) => boolean);
@@ -91,32 +92,32 @@ export interface DecisionClientConfig<Refusals extends boolean = false> {
   /** Provider instances by name: declarative configs or custom `DecisionProvider` objects. */
   providers: Record<string, ProviderConfig | DecisionProvider>;
   /** Default route: primary first, then fallbacks. Required unless `defaultRoute` names one of `routes`. */
-  route?: RouteSpec;
+  route?: RouteSpec | undefined;
   /** Named routes selectable per call (`{ route: 'cheap' }`) or at runtime (`useRoute`). */
-  routes?: Record<string, RouteSpec>;
+  routes?: Record<string, RouteSpec> | undefined;
   /** Name of the route in `routes` to use when `route` is not given. */
-  defaultRoute?: string;
-  retry?: Partial<RetryPolicy>;
-  circuitBreaker?: Partial<CircuitBreakerPolicy>;
+  defaultRoute?: string | undefined;
+  retry?: OptionalFields<RetryPolicy> | undefined;
+  circuitBreaker?: OptionalFields<CircuitBreakerPolicy> | undefined;
   timeoutMs?: number | undefined;
-  attemptTimeoutMs?: number;
-  fallbackOn?: FallbackPolicy;
+  attemptTimeoutMs?: number | undefined;
+  fallbackOn?: FallbackPolicy | undefined;
   /** Second opinions for unsure answers. Default: off (`false`/`undefined`). */
   escalate?: EscalationPolicy | false | undefined;
   /** Parallel requests for tail latency. Default: off (`false`/`undefined`). */
   hedge?: HedgePolicy | false | undefined;
   /** Return per-question refusals (typed into every answer) instead of failing over. Default false. */
-  allowRefusals?: Refusals;
-  maxConcurrentChunks?: number;
-  hooks?: DecisionHooks | readonly DecisionHooks[];
+  allowRefusals?: Refusals | undefined;
+  maxConcurrentChunks?: number | undefined;
+  hooks?: DecisionHooks | readonly DecisionHooks[] | undefined;
   /** Receives exceptions thrown by hooks (which never break a request). Default: ignored. */
-  onHookError?: HookErrorHandler;
+  onHookError?: HookErrorHandler | undefined;
   /** Custom fetch (proxies, instrumentation, tests). Defaults to `globalThis.fetch`. */
-  fetch?: FetchLike;
+  fetch?: FetchLike | undefined;
   /** Time source (tests). */
-  clock?: Clock;
+  clock?: Clock | undefined;
   /** Randomness for backoff jitter (tests). */
-  random?: RandomSource;
+  random?: RandomSource | undefined;
 }
 
 /** Per-call options. Every field may be `undefined`, which means "use the client's setting". */
@@ -126,7 +127,7 @@ export interface DecideOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number | undefined;
   attemptTimeoutMs?: number | undefined;
-  retry?: Partial<RetryPolicy> | undefined;
+  retry?: OptionalFields<RetryPolicy> | undefined;
   escalate?: EscalationPolicy | false | undefined;
   hedge?: HedgePolicy | false | undefined;
   allowRefusals?: boolean | undefined;
@@ -210,6 +211,8 @@ export class DecisionClient<Refusals extends boolean = false> {
    */
   constructor(config: DecisionClientConfig<Refusals>) {
     if (typeof config !== 'object' || config === null) throw configError('config must be an object');
+    checkOptionKeys('config', config, CONFIG_KEYS);
+    checkPolicyKeys('config', config);
     this.clock = config.clock ?? systemClock;
     this.random = config.random ?? Math.random;
     this.onHookError = config.onHookError;
@@ -219,7 +222,7 @@ export class DecisionClient<Refusals extends boolean = false> {
 
     this.settings = {
       retry: resolveRetryPolicy(config.retry),
-      circuitBreaker: { ...DEFAULT_CIRCUIT_POLICY, ...stripUndefined(config.circuitBreaker) },
+      circuitBreaker: { ...DEFAULT_CIRCUIT_POLICY, ...stripUndefined<CircuitBreakerPolicy>(config.circuitBreaker) },
       timeoutMs: config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       attemptTimeoutMs: config.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
       fallbackOn: config.fallbackOn ?? defaultFallbackOn,
@@ -255,7 +258,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     }
 
     const hooks = config.hooks;
-    if (hooks) this.hooks.push(...(Array.isArray(hooks) ? hooks : [hooks as DecisionHooks]));
+    if (hooks) for (const h of Array.isArray(hooks) ? hooks : [hooks as DecisionHooks]) this.on(h);
   }
 
   // -------------------------------------------------------------------------
@@ -459,9 +462,11 @@ export class DecisionClient<Refusals extends boolean = false> {
         );
       }
     }
+    checkOptionKeys('configure()', patch, PATCH_KEYS);
+    checkPolicyKeys('configure()', patch);
     const next: DecisionClientSettings = { ...this.settings };
     if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
-    if (patch.circuitBreaker) next.circuitBreaker = { ...this.settings.circuitBreaker, ...stripUndefined(patch.circuitBreaker) };
+    if (patch.circuitBreaker) next.circuitBreaker = { ...this.settings.circuitBreaker, ...stripUndefined<CircuitBreakerPolicy>(patch.circuitBreaker) };
     if (patch.timeoutMs !== undefined) next.timeoutMs = patch.timeoutMs;
     if (patch.attemptTimeoutMs !== undefined) next.attemptTimeoutMs = patch.attemptTimeoutMs;
     if (patch.fallbackOn !== undefined) next.fallbackOn = patch.fallbackOn;
@@ -476,6 +481,8 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Subscribes to routing events; returns an unsubscribe function. */
   on(hooks: DecisionHooks): () => void {
+    // Hooks objects are often class instances with fields of their own: only `on…` functions are checked.
+    checkOptionKeys('hooks', hooks, HOOK_KEYS, (key, value) => typeof value === 'function' && /^on/i.test(key));
     this.hooks.push(hooks);
     return () => {
       const i = this.hooks.indexOf(hooks);
@@ -562,6 +569,10 @@ export class DecisionClient<Refusals extends boolean = false> {
       seen.add(label);
       if (t.attemptTimeoutMs !== undefined && !(t.attemptTimeoutMs > 0)) {
         throw configError(`target "${formatTarget(t)}": attemptTimeoutMs must be positive`);
+      }
+      if (t.retry) {
+        checkOptionKeys(`target "${label}": retry`, t.retry, RETRY_KEYS);
+        validateRetry(resolveRetryPolicy(t.retry));
       }
     }
     return targets;
@@ -1331,7 +1342,7 @@ function anySignal(signals: ReadonlyArray<AbortSignal | undefined>): { signal: A
 }
 
 
-function stripUndefined<T extends object>(value: T | undefined): Partial<T> {
+function stripUndefined<T extends object>(value: OptionalFields<T> | undefined): Partial<T> {
   if (!value) return {};
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
@@ -1343,6 +1354,8 @@ function positive(name: string, v: number | undefined, allowUndefined = false): 
 }
 
 function validateCallOptions(o: DecideOptions): void {
+  checkOptionKeys('decide() options', o, CALL_KEYS);
+  checkPolicyKeys('decide() options', o);
   positive('timeoutMs', o.timeoutMs, true);
   positive('attemptTimeoutMs', o.attemptTimeoutMs, true);
   if (o.retry) validateRetry(resolveRetryPolicy(o.retry));
@@ -1380,4 +1393,70 @@ function validateSettings(s: DecisionClientSettings): void {
   if (!(s.circuitBreaker.failureThreshold >= 1)) throw configError('circuitBreaker.failureThreshold must be >= 1');
   if (s.hedge !== undefined) validateHedge(s.hedge);
   if (typeof s.escalate === 'object') validateEscalate(s.escalate);
+}
+
+// Option keys accepted at runtime (see checkOptionKeys); keysOf keeps them in step with the types.
+const CONFIG_KEYS = keysOf<DecisionClientConfig<boolean>>()([
+  'providers',
+  'route',
+  'routes',
+  'defaultRoute',
+  'retry',
+  'circuitBreaker',
+  'timeoutMs',
+  'attemptTimeoutMs',
+  'fallbackOn',
+  'escalate',
+  'hedge',
+  'allowRefusals',
+  'maxConcurrentChunks',
+  'hooks',
+  'onHookError',
+  'fetch',
+  'clock',
+  'random',
+]);
+const PATCH_KEYS = keysOf<ConfigPatch>()([
+  'retry',
+  'circuitBreaker',
+  'timeoutMs',
+  'attemptTimeoutMs',
+  'fallbackOn',
+  'escalate',
+  'hedge',
+  'maxConcurrentChunks',
+]);
+const CALL_KEYS = keysOf<DecideOptions>()([
+  'route',
+  'signal',
+  'timeoutMs',
+  'attemptTimeoutMs',
+  'retry',
+  'escalate',
+  'hedge',
+  'allowRefusals',
+  'requestId',
+  'metadata',
+]);
+const RETRY_KEYS = keysOf<RetryPolicy>()(['maxRetries', 'initialDelayMs', 'maxDelayMs', 'multiplier', 'jitter', 'maxRetryAfterMs']);
+const CIRCUIT_KEYS = keysOf<CircuitBreakerPolicy>()(['enabled', 'failureThreshold', 'cooldownMs']);
+const HEDGE_KEYS = keysOf<HedgePolicy>()(['afterMs', 'maxParallel']);
+const ESCALATE_KEYS = keysOf<Exclude<EscalationPolicy, (result: UntypedDecisionResult) => boolean>>()(['minConfidence', 'questions']);
+const HOOK_KEYS = keysOf<DecisionHooks>()([
+  'onAttempt',
+  'onAttemptFailed',
+  'onTargetSkipped',
+  'onFallback',
+  'onEscalate',
+  'onHedge',
+  'onSuccess',
+  'onFailure',
+]);
+
+/** Checks the keys of the policy objects inside a config, patch or call options. */
+function checkPolicyKeys(where: string, o: { retry?: unknown; circuitBreaker?: unknown; hedge?: unknown; escalate?: unknown }): void {
+  checkOptionKeys(`${where}.retry`, o.retry, RETRY_KEYS);
+  if ('circuitBreaker' in o) checkOptionKeys(`${where}.circuitBreaker`, o.circuitBreaker, CIRCUIT_KEYS);
+  checkOptionKeys(`${where}.hedge`, o.hedge, HEDGE_KEYS);
+  checkOptionKeys(`${where}.escalate`, o.escalate, ESCALATE_KEYS);
 }

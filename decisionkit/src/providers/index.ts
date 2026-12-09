@@ -1,4 +1,5 @@
 import { DecisionError } from '../core/errors.js';
+import { checkOptionKeys, keysOf } from '../core/options.js';
 import { createGeminiProvider, type GeminiProviderOptions } from './gemini.js';
 import { createOpenAIProvider, type OpenAIProviderOptions } from './openai.js';
 import {
@@ -7,7 +8,7 @@ import {
   type SystemOnePreset,
   type SystemOneProviderOptions,
 } from './systemone.js';
-import type { DecisionProvider } from './types.js';
+import type { BaseProviderOptions, DecisionProvider, ProviderLimits } from './types.js';
 
 /**
  * Declarative provider configuration. `type` selects the wire protocol, or a
@@ -43,6 +44,12 @@ export function createProvider(name: string, config: ProviderConfig): DecisionPr
     throw new DecisionError({ code: 'configuration', message: `Provider "${name}": config must be an object` });
   }
   const { type, ...options } = config;
+  const known = type === 'openai' ? OPENAI_KEYS : type === 'gemini' ? GEMINI_KEYS : SYSTEM_ONE_KEYS;
+  if (typeof type === 'string' && PROVIDER_TYPES.includes(type)) {
+    checkOptionKeys(`provider "${name}" (${type})`, config, known);
+    checkOptionKeys(`provider "${name}": limits`, config.limits, LIMIT_KEYS);
+    if (type === 'gemini') checkOptionKeys(`provider "${name}": vertex`, config.vertex, VERTEX_KEYS);
+  }
   switch (type) {
     case 'openai':
       return createOpenAIProvider(name, options as OpenAIProviderOptions);
@@ -60,3 +67,41 @@ export function createProvider(name: string, config: ProviderConfig): DecisionPr
       });
   }
 }
+
+// Option keys accepted at runtime (see checkOptionKeys); keysOf keeps them in step with the types.
+const BASE_KEYS = keysOf<BaseProviderOptions & { type: string }>()(['type', 'baseUrl', 'apiKey', 'defaultModel', 'headers', 'limits']);
+const OPENAI_KEYS = [
+  ...BASE_KEYS,
+  ...keysOf<Omit<OpenAIProviderOptions, keyof BaseProviderOptions>>()([
+    'organization',
+    'project',
+    'path',
+    'requireApiKey',
+    'safetyIdentifier',
+    'promptCacheKey',
+    'compat',
+  ]),
+];
+const GEMINI_KEYS = [...BASE_KEYS, ...keysOf<Omit<GeminiProviderOptions, keyof BaseProviderOptions>>()(['apiVersion', 'vertex'])];
+const VERTEX_KEYS = keysOf<NonNullable<GeminiProviderOptions['vertex']>>()(['project', 'location', 'accessToken']);
+const SYSTEM_ONE_KEYS = [
+  ...BASE_KEYS,
+  ...keysOf<Omit<SystemOneProviderOptions, keyof BaseProviderOptions>>()([
+    'path',
+    'imageMode',
+    'requireApiKey',
+    'envKeys',
+    'longContext',
+    'requestIdHeaders',
+  ]),
+];
+const LIMIT_KEYS = keysOf<ProviderLimits>()([
+  'maxQuestions',
+  'minChoiceOptions',
+  'maxChoiceOptions',
+  'minScoreLevels',
+  'maxScoreLevels',
+  'modalities',
+  'mediaUrls',
+  'imageMimeTypes',
+]);

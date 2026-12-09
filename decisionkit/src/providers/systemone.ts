@@ -37,6 +37,7 @@ import {
   tokenCount,
   wireIds,
 } from './shared.js';
+import type { OptionalFields } from '../core/options.js';
 import type {
   BaseProviderOptions,
   DecisionProvider,
@@ -61,24 +62,24 @@ export type SystemOneImageMode =
 
 export interface SystemOneProviderOptions extends BaseProviderOptions {
   /** Endpoint path appended to `baseUrl`. Default `'/v1/systemone'`. */
-  path?: string;
+  path?: string | undefined;
   /** Default `'assets'` (the Jev convention). */
-  imageMode?: SystemOneImageMode;
+  imageMode?: SystemOneImageMode | undefined;
   /**
    * Fail before sending when no key is configured (hosted APIs). When false,
    * `Authorization` is sent only if a key exists. Default false.
    */
-  requireApiKey?: boolean;
+  requireApiKey?: boolean | undefined;
   /**
    * Environment variables checked, in order, when `apiKey` is not set. Giving
    * this explicitly always enables the env lookup; a preset's own env vars
    * are only read as described in {@link SystemOnePresetConfig.envKeyHosts}.
    */
-  envKeys?: readonly string[];
+  envKeys?: readonly string[] | undefined;
   /** Jev: send `TypeSafe-Danger-Zone-Long-Context: true` (64k/32k → 262k tokens; slower, less accurate). */
-  longContext?: boolean;
+  longContext?: boolean | undefined;
   /** Response headers holding the request id, checked in order before `x-request-id`. */
-  requestIdHeaders?: readonly string[];
+  requestIdHeaders?: readonly string[] | undefined;
 }
 
 /** A preset's settings; anything given explicitly in the options wins. */
@@ -363,7 +364,7 @@ function isVendorHost(url: string, hosts: readonly string[]): boolean {
 function resolveLimits(
   mode: SystemOneImageMode,
   presetLimits: Partial<ProviderLimits> | undefined,
-  override: Partial<ProviderLimits> | undefined,
+  override: OptionalFields<ProviderLimits> | undefined,
 ): ProviderLimits {
   const base: ProviderLimits = {
     ...BASE_LIMITS,

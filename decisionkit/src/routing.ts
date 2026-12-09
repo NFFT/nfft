@@ -1,4 +1,5 @@
 import { DecisionError } from './core/errors.js';
+import { checkOptionKeys, keysOf, type OptionalFields } from './core/options.js';
 import type { RetryPolicy } from './core/retry.js';
 
 /**
@@ -13,7 +14,7 @@ export interface TargetConfig {
   /** Model id; `undefined` means the provider's default model. */
   model?: string | undefined;
   /** Per-target retry overrides (merged over the client's policy). */
-  retry?: Partial<RetryPolicy> | undefined;
+  retry?: OptionalFields<RetryPolicy> | undefined;
   /** Per-target attempt timeout. */
   attemptTimeoutMs?: number | undefined;
 }
@@ -24,9 +25,11 @@ export type RouteSpec = readonly TargetSpec[] | string;
 export interface ResolvedTarget {
   provider: string;
   model: string | undefined;
-  retry?: Partial<RetryPolicy>;
+  retry?: OptionalFields<RetryPolicy>;
   attemptTimeoutMs?: number;
 }
+
+const TARGET_KEYS = keysOf<TargetConfig>()(['provider', 'model', 'retry', 'attemptTimeoutMs']);
 
 export function parseTarget(spec: TargetSpec): ResolvedTarget {
   if (typeof spec === 'string') {
@@ -41,6 +44,7 @@ export function parseTarget(spec: TargetSpec): ResolvedTarget {
   if (typeof spec !== 'object' || spec === null || typeof spec.provider !== 'string' || !spec.provider.trim()) {
     throw configError(`invalid target ${JSON.stringify(spec)}`);
   }
+  checkOptionKeys(`target "${spec.provider}"`, spec, TARGET_KEYS);
   const out: ResolvedTarget = { provider: spec.provider.trim(), model: spec.model?.trim() || undefined };
   if (spec.retry) out.retry = spec.retry;
   if (spec.attemptTimeoutMs !== undefined) out.attemptTimeoutMs = spec.attemptTimeoutMs;

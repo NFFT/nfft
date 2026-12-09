@@ -84,7 +84,20 @@ validation, limits), and only then on the wire. `undefined` never switches
 anything off (options are often read from env vars that may be unset): in the
 config and per call it means the default, in `configure()` "unchanged". "None"
 is spelled explicitly: `Infinity` for time budgets, `false` for `escalate` /
-`hedge`, `[]` for fallbacks.
+`hedge`, `[]` for fallbacks. The types say the same: every optional field of
+a config, policy, provider config or call option also accepts `undefined`,
+so configs built from optional env values compile under
+`exactOptionalPropertyTypes` (`OptionalFields<T>` for the partial policies).
+
+Unknown option keys are configuration errors, with a "did you mean" hint:
+in the client config, its policy objects, `configure()`, per-call options,
+route targets, hook objects and declarative provider configs. TypeScript
+only flags excess keys in object literals; configs built at runtime and
+JavaScript callers would otherwise lose a typo such as `baseURL` or
+`timeOutMs` to a silent default. The accepted keys are listed once per
+interface through `keysOf<T>()`, which fails to compile when a list and its
+interface disagree. Hook objects are often class instances, so only their
+`on…` functions are checked.
 
 Provider names in routes are deliberately not checked at compile time: the
 type cannot tell a literal typo from a `string[]` read from config, and the

@@ -188,6 +188,12 @@ import type { ProviderConfig } from 'decisionkit';
 const providers = { local: { type: 'ollama', defaultModel: 'nimble' } } satisfies Record<string, ProviderConfig>;
 ```
 
+Configs read from JSON or env are checked at runtime as well: an option the
+provider type does not have (`baseURL`, `apikey`, OpenAI's `compat` on a
+System One preset) throws a `configuration` error that names the right
+spelling. The same holds for the client config, `configure()`, per-call
+options, route targets and hook names.
+
 | `type` | Service | Default endpoint | Default model | Key (env) |
 |---|---|---|---|---|
 | `gemini` | Gemini Decisions API | `https://generativelanguage.googleapis.com/v1beta/decisions` | `gemini-decision-1` | `GOOGLE_API_KEY`, then `GEMINI_API_KEY` |
@@ -227,7 +233,7 @@ Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
 `headers`, `limits` (override detected limits, e.g. a local model that accepts
 255 options). Protocol-specific options:
 
-```ts
+```ts sketch
 { type: 'openai', organization, project, safetyIdentifier, promptCacheKey,
   path, requireApiKey, compat /* 'openai' | 'vllm' */ }
 { type: 'gemini', apiVersion /* 'v1beta'; not repeated if baseUrl ends in it */,
@@ -421,7 +427,7 @@ Every failure is a `DecisionError` with a stable `code`:
 | `unsupported` | Target cannot serve this input | (skipped) |
 | `circuit_open` | Target temporarily disabled by its breaker | (skipped) |
 | `aborted` | Your `AbortSignal` fired (or a hedge loser was cancelled) | never falls back |
-| `configuration` | Bad client config | — |
+| `configuration` | Bad client config or option, including an unknown option key (`baseURL`: "did you mean `baseUrl`?") | — |
 | `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
 
 With the default `fallbackOn` every failure moves on to the next target, so

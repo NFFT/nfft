@@ -3,6 +3,7 @@ import type { HttpResponse } from '../core/http.js';
 import { firstHeader, httpError, lowercaseHeaders, parseDurationMs, retryAfterFromHeaders } from '../core/http.js';
 import type { MediaPart } from '../types.js';
 import type { KeySource, ProviderLimits } from './types.js';
+import type { OptionalFields } from '../core/options.js';
 
 // ---------------------------------------------------------------------------
 // Environment & credentials
@@ -368,7 +369,7 @@ export function tokenCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-export function mergeLimits(base: ProviderLimits, override: Partial<ProviderLimits> | undefined): ProviderLimits {
+export function mergeLimits(base: ProviderLimits, override: OptionalFields<ProviderLimits> | undefined): ProviderLimits {
   if (!override) return base;
   const merged: ProviderLimits = { ...base };
   for (const [k, v] of Object.entries(override)) {

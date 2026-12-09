@@ -1,4 +1,5 @@
 import type { DecisionError } from './errors.js';
+import type { OptionalFields } from './options.js';
 import type { RandomSource } from './runtime.js';
 
 /** Retry policy applied to each target before the router moves on. */
@@ -34,7 +35,7 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = Object.freeze({
   maxRetryAfterMs: 20_000,
 });
 
-export function resolveRetryPolicy(...layers: Array<Partial<RetryPolicy> | undefined>): RetryPolicy {
+export function resolveRetryPolicy(...layers: Array<OptionalFields<RetryPolicy> | undefined>): RetryPolicy {
   const merged: RetryPolicy = { ...DEFAULT_RETRY_POLICY };
   for (const layer of layers) {
     if (!layer) continue;
