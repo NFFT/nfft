@@ -202,3 +202,32 @@ describe('createMockProvider option checks', () => {
     expect(() => mock.fail('overloaded', new DecisionError({ code: 'server', message: 'x' }))).not.toThrow();
   });
 });
+
+describe('respondWith value checks', () => {
+  const questions = {
+    d: q.boolean('?'),
+    t: q.choice('?', ['a', 'b']),
+    u: q.score('?', ['lo', 'hi']),
+    m: q.multi('?', ['x', 'y']),
+  };
+  // Each would otherwise fail later, inside the client, as a provider's invalid_response.
+  it.each([
+    [{ d: 1.5 }, 'respondWith: "d" must be P(true) within [0, 1], got 1.5'],
+    [{ d: '0.9' }, 'respondWith: "d" must be P(true) within [0, 1], got "0.9"'],
+    [{ t: 'a' }, 'respondWith: "t" takes probabilities per option, e.g. { "a": 0.9 }; got "a"'],
+    [{ t: { a: 'x' } }, 'respondWith: "t.a" must be a probability within [0, 1], got "x"'],
+    [{ u: 'hi' }, 'respondWith: "u" takes one probability per level, e.g. [0.1, 0.8]; got "hi"'],
+    [{ u: [0.5, 2] }, 'respondWith: "u[1]" must be a probability within [0, 1], got 2'],
+    [{ m: ['x'] }, 'respondWith: "m" takes probabilities per option, e.g. { "x": 0.9 }; got an array'],
+    [{ m: { x: 2 } }, 'respondWith: "m.x" must be a probability within [0, 1], got 2'],
+  ])('%j throws at once', (answers, message) => {
+    expect(() => respondWith(questions, answers as never)).toThrow(message);
+  });
+
+  it('an option given as undefined is left out', () => {
+    const out = respondWith(questions, { t: { a: 0.9, b: undefined }, m: { x: undefined, y: 0.7 } })({} as never);
+    expect(out['t']).toEqual({ type: 'choice', probabilities: { a: 0.9 } });
+    expect(out['m[0]']).toEqual({ type: 'boolean', probability: 0 });
+    expect(out['m[1]']).toEqual({ type: 'boolean', probability: 0.7 });
+  });
+});

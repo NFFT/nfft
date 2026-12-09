@@ -49,7 +49,7 @@ type OptionValueOf<O> = O extends { value: infer V } ? V : O extends string ? O 
 export type MockAnswerFor<Q> = Q extends { type: 'boolean' }
   ? number | ProviderAnswer
   : Q extends { type: 'choice' | 'multi'; options: readonly (infer O)[] }
-    ? Partial<Record<OptionValueOf<O> & string, number>> | ProviderAnswer
+    ? { [V in OptionValueOf<O> & string]?: number | undefined } | ProviderAnswer
     : Q extends { type: 'score' }
       ? readonly number[] | ProviderAnswer
       : ProviderAnswer;
@@ -79,23 +79,30 @@ export function respondWith<const Q extends QuestionSet>(
     const raw = isProviderAnswer(value) ? value : undefined;
     if (item.type === 'multi') {
       const values = item.parts.map(([, v]) => v);
-      if (!raw) checkKeys(id, value as Record<string, number>, values);
+      if (!raw) checkPerOption(id, value, values, `{ ${JSON.stringify(values[0])}: 0.9 }`);
       item.parts.forEach(([subId, v]) => {
         out[subId] = raw ?? answer.boolean((value as Record<string, number>)[v] ?? 0);
       });
     } else if (raw) {
       out[id] = raw;
     } else if (item.type === 'boolean') {
+      checkProbability(id, value, 'P(true)');
       out[id] = answer.boolean(value as number);
     } else if (item.question.type === 'choice') {
-      checkKeys(id, value as Record<string, number>, item.question.options.map((o) => o.value));
-      out[id] = answer.choice({ ...(value as Record<string, number>) });
+      const options = item.question.options.map((o) => o.value);
+      checkPerOption(id, value, options, `{ ${JSON.stringify(options[0])}: 0.9 }`);
+      // An option given as undefined is left out, like any undefined option.
+      out[id] = answer.choice(Object.fromEntries(Object.entries(value as Record<string, number | undefined>).filter(([, p]) => p !== undefined)) as Record<string, number>);
     } else if (item.question.type === 'score') {
-      const p = value as readonly number[];
-      if (p.length !== item.question.levels.length) {
-        throw new Error(`respondWith: "${id}" has ${item.question.levels.length} levels, got ${p.length} probabilities`);
+      const n = item.question.levels.length;
+      if (!Array.isArray(value)) {
+        throw new Error(`respondWith: "${id}" takes one probability per level, e.g. [${Array.from({ length: n }, (_, i) => (i === n - 1 ? '0.8' : '0.1')).join(', ')}]; got ${show(value)}`);
       }
-      out[id] = answer.score([...p]);
+      if (value.length !== n) {
+        throw new Error(`respondWith: "${id}" has ${n} levels, got ${value.length} probabilities`);
+      }
+      value.forEach((p, i) => checkProbability(`${id}[${i}]`, p, 'a probability'));
+      out[id] = answer.score([...(value as number[])]);
     }
   }
   return () => ({ ...out });
@@ -105,7 +112,22 @@ function isProviderAnswer(value: unknown): value is ProviderAnswer {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { type?: unknown }).type === 'string';
 }
 
-function checkKeys(id: string, given: Record<string, number>, known: readonly string[]): void {
+/** Out-of-range values would only fail later, inside the client, as a provider error. */
+function checkProbability(id: string, value: unknown, what: string): void {
+  if (typeof value !== 'number' || !(value >= 0 && value <= 1)) {
+    throw new Error(`respondWith: "${id}" must be ${what} within [0, 1], got ${show(value)}`);
+  }
+}
+
+function checkPerOption(id: string, value: unknown, known: readonly string[], example: string): void {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`respondWith: "${id}" takes probabilities per option, e.g. ${example}; got ${show(value)}`);
+  }
+  checkKeys(id, value as Record<string, unknown>, known);
+  for (const [k, p] of Object.entries(value)) if (p !== undefined) checkProbability(`${id}.${k}`, p, 'a probability');
+}
+
+function checkKeys(id: string, given: Record<string, unknown>, known: readonly string[]): void {
   const unknown = Object.keys(given).filter((k) => !known.includes(k));
   if (unknown.length) {
     throw new Error(`respondWith: "${id}" has no option ${unknown.map((u) => JSON.stringify(u)).join(', ')} (options: ${known.join(', ')})`);
