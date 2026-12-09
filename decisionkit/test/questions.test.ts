@@ -476,7 +476,7 @@ describe('chunkQuestions', () => {
       return ((t ^ (t >>> 14)) >>> 0) % n;
     };
     for (let run = 0; run < 500; run++) {
-      const set: QuestionSet = {};
+      const set: Record<string, QuestionSet[string]> = {};
       const groupOf = new Map<string, string>(); // prepared id → its question id
       const count = 1 + rand(12);
       for (let i = 0; i < count; i++) {
