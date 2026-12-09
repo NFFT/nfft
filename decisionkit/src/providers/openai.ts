@@ -5,6 +5,11 @@
  * `baseUrl` + `requireApiKey: false`. The request schema is closed
  * (`additionalProperties: false`; vLLM forbids extras too), so only fields
  * the spec defines are ever sent, and optional ones only when configured.
+ *
+ * `compat: 'vllm'` targets the text-only `/v1/decisions` of vLLM and
+ * LM Studio: JSON parts go as `input_text`, limits default to text + JSON
+ * and 64 questions, OpenAI-only fields are dropped, no key is required and
+ * there is no default model.
  */
 import { DecisionError } from '../core/errors.js';
 import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
@@ -97,7 +102,6 @@ const VLLM_LIMITS: ProviderLimits = {
   mediaUrls: false,
 };
 
-/** Creates a provider speaking the OpenAI Decisions wire protocol. */
 const OPENAI_KEYS = keysOf<Omit<OpenAIProviderOptions, keyof BaseProviderOptions>>()([
   'organization',
   'project',
@@ -108,6 +112,7 @@ const OPENAI_KEYS = keysOf<Omit<OpenAIProviderOptions, keyof BaseProviderOptions
   'compat',
 ]);
 
+/** Creates a provider speaking the OpenAI Decisions wire protocol. */
 export function createOpenAIProvider(name: string, options: OpenAIProviderOptions = {}): DecisionProvider {
   checkProviderOptions(`provider "${name}" (openai)`, options, OPENAI_KEYS);
   const compat = options.compat ?? 'openai';

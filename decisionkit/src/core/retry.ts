@@ -2,7 +2,13 @@ import type { DecisionError } from './errors.js';
 import type { OptionalFields } from './options.js';
 import type { RandomSource } from './runtime.js';
 
-/** Retry policy applied to each target before the router moves on. */
+/**
+ * Retry policy applied to each target before the router moves on. Only
+ * retryable errors are retried, and only while the delay ends before the
+ * call's deadline. Retries happen per chunk: when a target's `maxQuestions`
+ * splits the questions into chunks, each chunk counts and retries its own
+ * attempts; a chunk out of retries fails the target and cancels the others.
+ */
 export interface RetryPolicy {
   /** Retries after the first attempt (0 disables retries). Default 2. */
   maxRetries: number;

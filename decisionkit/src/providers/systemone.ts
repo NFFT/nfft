@@ -14,8 +14,9 @@
  * extras (`id`, `object`, `diagnostics`, `x_label_mass`, noul
  * `probabilities`/`confidence`, …) are ignored or used when helpful.
  *
- * Sources: research/jev.md (official TypeSafe SDKs + OpenAPI-derived schema,
- * OpenRouter SDK) and research/local.md (each server's own repo/docs).
+ * Sources: docs/protocols/jev.md (official TypeSafe SDKs + OpenAPI-derived
+ * schema, OpenRouter SDK) and docs/protocols/local.md (each server's own
+ * repo/docs).
  */
 import { DecisionError } from '../core/errors.js';
 import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
@@ -63,27 +64,37 @@ export type SystemOneImageMode =
   | 'none';
 
 export interface SystemOneProviderOptions extends BaseProviderOptions {
+  /** Defaults to the preset's base URL; required without a preset. */
+  baseUrl?: string | undefined;
+  /** Model used when a route target omits the model. Defaults to the preset's, if it has one. */
+  defaultModel?: string | undefined;
   /**
-   * Endpoint path appended to `baseUrl` verbatim. Default `'/v1/systemone'`,
-   * which is not repeated if `baseUrl` already ends with it (or with `/v1`).
+   * Endpoint path appended to `baseUrl` verbatim. Defaults to the preset's
+   * path (`'/v1/systemone'` without a preset), which is not repeated if
+   * `baseUrl` already ends with it (or with `/v1`).
    */
   path?: string | undefined;
-  /** Default `'assets'` (the Jev convention). */
+  /** Defaults to the preset's mode (`'assets'`, the Jev convention, without a preset). */
   imageMode?: SystemOneImageMode | undefined;
   /**
    * Fail before sending when no key is configured (hosted APIs). When false,
-   * `Authorization` is sent only if a key exists. Default false.
+   * `Authorization` is sent only if a key exists. Defaults to the preset's
+   * setting (false without a preset).
    */
   requireApiKey?: boolean | undefined;
   /**
-   * Environment variables checked, in order, when `apiKey` is not set. Giving
-   * this explicitly always enables the env lookup; a preset's own env vars
-   * are only read as described in {@link SystemOnePresetConfig.envKeyHosts}.
+   * Environment variables checked, in order, when `apiKey` is not set.
+   * Defaults to the preset's (none without a preset). Giving this explicitly
+   * always enables the env lookup; a preset's own env vars are only read as
+   * described in {@link SystemOnePresetConfig.envKeyHosts}.
    */
   envKeys?: readonly string[] | undefined;
   /** Jev: send `TypeSafe-Danger-Zone-Long-Context: true` (64k/32k → 262k tokens; slower, less accurate). */
   longContext?: boolean | undefined;
-  /** Response headers holding the request id, checked in order before `x-request-id` and `request-id`. */
+  /**
+   * Response headers holding the request id, checked in order before
+   * `x-request-id` and `request-id`. Defaults to the preset's.
+   */
   requestIdHeaders?: readonly string[] | undefined;
 }
 
@@ -184,7 +195,7 @@ export const SYSTEM_ONE_PRESETS: Readonly<
   },
   /**
    * llama.cpp `llama-server`. Port 9931 is the default in the server README's
-   * flag table (`--port`, research/local.md); 8080, used by older Docker
+   * flag table (`--port`, docs/protocols/local.md); 8080, used by older Docker
    * examples, collides with many other dev tools (and Perplexity's local
    * Decider) — set `baseUrl` if your server listens there.
    * Images as data URLs; choice cap is per model (52 openjev, 255 others).
@@ -272,7 +283,6 @@ const BASE_LIMITS: ProviderLimits = {
   mediaUrls: false,
 };
 
-/** Creates a provider for any server speaking TypeSafe's System One protocol. */
 const SYSTEM_ONE_KEYS = [
   ...keysOf<Omit<SystemOneProviderOptions, keyof BaseProviderOptions>>()([
     'path',
@@ -285,6 +295,11 @@ const SYSTEM_ONE_KEYS = [
   'preset',
 ];
 
+/**
+ * Creates a provider for any server speaking TypeSafe's System One protocol.
+ * `preset` names an entry of {@link SYSTEM_ONE_PRESETS} whose settings fill
+ * every option not given; without one, `baseUrl` is required.
+ */
 export function createSystemOneProvider(
   name: string,
   options: SystemOneProviderOptions & { preset?: SystemOnePreset },

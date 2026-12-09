@@ -121,8 +121,11 @@ export interface MockCall {
 export type MockFailure = DecisionError | DecisionErrorCode;
 
 export interface MockProviderOptions {
+  /** The provider's `name`. Default `'mock'`. */
   name?: string | undefined;
+  /** Default `'mock-model'`. */
   defaultModel?: string | undefined;
+  /** Merged over {@link MOCK_LIMITS}. */
   limits?: OptionalFields<ProviderLimits> | undefined;
   /**
    * Produces answers. Return a map of raw answers keyed by question id
@@ -171,6 +174,14 @@ export function defaultAnswers(request: PreparedRequest): Record<string, Provide
 
 const MOCK_OPTION_KEYS = keysOf<MockProviderOptions>()(['name', 'defaultModel', 'limits', 'respond', 'failures', 'latencyMs']);
 
+/**
+ * Creates an in-memory provider (protocol `'mock'`) that records every call
+ * in `calls`. Options, all optional: `name` (default `'mock'`),
+ * `defaultModel` (default `'mock-model'`), `limits` (merged over
+ * {@link MOCK_LIMITS}), `latencyMs` (default none), `failures` (thrown one
+ * per call, in order; queue more with `fail()`) and `respond` (default:
+ * {@link defaultAnswers} for every question).
+ */
 export function createMockProvider(options: MockProviderOptions = {}): MockProvider {
   if (typeof options !== 'object' || options === null) {
     throw new DecisionError({ code: 'configuration', message: `createMockProvider() takes an options object, got ${options === null ? 'null' : typeof options}` });

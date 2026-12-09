@@ -273,8 +273,11 @@ export function multiOptionInstructions(instructions: string, option: OptionSpec
 }
 
 /**
- * Returns an `unsupported` error if this target cannot serve the request,
- * ignoring the question count (the router splits into chunks for that).
+ * Why this target cannot serve the request (an input modality, media URL or
+ * image type, or a choice/score size outside its limits), or `undefined` if
+ * it can. The router skips the target as `unsupported` with this message.
+ * The question count only matters when `maxQuestions` is below 1: the router
+ * splits larger requests into chunks.
  */
 export function checkLimits(prepared: Prepared, limits: ProviderLimits): string | undefined {
   for (const modality of prepared.modalities) {

@@ -36,8 +36,10 @@ export interface TargetSkippedEvent extends CallContext {
   target: TargetInfo;
   targetIndex: number;
   /**
-   * Why: code `configuration` (disabled, unknown provider, no model),
-   * `unsupported` (input exceeds the target's limits) or `circuit_open`.
+   * Why, as a non-retryable error with code `disabled` (see `disable()`),
+   * `configuration` (provider not configured, no model, or `limits()` threw
+   * or returned invalid limits), `unsupported` (the request exceeds the
+   * target's limits) or `circuit_open`.
    */
   reason: DecisionError;
 }

@@ -87,10 +87,10 @@ const BASE_LIMITS: ProviderLimits = {
 
 const WIRE_TYPE = { boolean: 'noul', choice: 'choice', score: 'score' } as const;
 
-/** Creates a provider for Google's Gemini Decisions API. */
 const GEMINI_KEYS = keysOf<Omit<GeminiProviderOptions, keyof BaseProviderOptions>>()(['apiVersion', 'vertex']);
 const VERTEX_KEYS = keysOf<NonNullable<GeminiProviderOptions['vertex']>>()(['project', 'location', 'accessToken']);
 
+/** Creates a provider for Google's Gemini Decisions API. */
 export function createGeminiProvider(name: string, options: GeminiProviderOptions = {}): DecisionProvider {
   checkProviderOptions(`provider "${name}" (gemini)`, options, GEMINI_KEYS);
   checkOptionKeys(`provider "${name}": vertex`, options.vertex, VERTEX_KEYS);

@@ -36,11 +36,18 @@ import type {
 // ---------------------------------------------------------------------------
 
 /**
- * Asks the next target for a second opinion when a successful answer is not
- * confident enough. Either a predicate over the result, or a declarative rule:
- * escalate when any (listed) question's `confidence` is below `minConfidence`.
- * If no later target produces a non-escalated answer, the most recent
- * successful answer is returned (failures of later targets do not discard it).
+ * Asks another target for a second opinion when a successful answer is not
+ * confident enough. Either a predicate over the result (one that throws counts
+ * as `false`), or a declarative rule: escalate when any (listed) question is a
+ * refusal or its `confidence` is below `minConfidence` (for `multi`, any
+ * option's max(p, 1 − p)).
+ *
+ * The unsure answer is kept and the next enabled target is tried (or a hedge
+ * already running is awaited); the first answer that is not unsure is
+ * returned. If none comes (later targets are unsure too, fail, or the call
+ * times out), the kept answer from furthest along the route is returned, with
+ * `escalated: true`; a caller abort still fails the call. An unsure answer
+ * with no target left to ask is returned as it is.
  */
 export type EscalationPolicy =
   | ((result: UntypedDecisionResult) => boolean)
@@ -55,6 +62,11 @@ export type UntypedDecisionResult = DecisionResult<QuestionSet, Record<string, A
  * (the others are cancelled). Trades extra calls for lower tail latency.
  */
 export interface HedgePolicy {
+  /**
+   * How long after the latest target was started (with no answer yet) to
+   * start the next enabled one. Non-negative and finite; 0 starts targets
+   * together, up to `maxParallel`.
+   */
   afterMs: number;
   /** Maximum targets in flight at once. Default 2. */
   maxParallel?: number | undefined;
@@ -63,7 +75,7 @@ export interface HedgePolicy {
 export type FallbackPolicy = readonly DecisionErrorCode[] | ((error: DecisionError) => boolean);
 
 export interface DecisionClientSettings {
-  /** Retry policy per target (before falling back). */
+  /** Retry policy per target and chunk (before falling back). */
   retry: RetryPolicy;
   circuitBreaker: CircuitBreakerPolicy;
   /** Budget for a whole `decide()` call across all retries and fallbacks. Default 60 000 ms. */
@@ -87,6 +99,8 @@ export interface DecisionClientSettings {
 /**
  * Client configuration. `Refusals` is the type of `allowRefusals`: write
  * `DecisionClientConfig<true>` for a typed config object that enables it.
+ * Per-call options override a target's settings, which override these;
+ * `fallbackOn`, `circuitBreaker` and `maxConcurrentChunks` are client-wide only.
  */
 export interface DecisionClientConfig<Refusals extends boolean = false> {
   /** Provider instances by name: declarative configs or custom `DecisionProvider` objects. */
@@ -95,12 +109,21 @@ export interface DecisionClientConfig<Refusals extends boolean = false> {
   route?: RouteSpec | undefined;
   /** Named routes selectable per call (`{ route: 'cheap' }`) or at runtime (`useRoute`). */
   routes?: Record<string, RouteSpec> | undefined;
-  /** Name of the route in `routes` to use when `route` is not given. */
+  /** Name of the route in `routes` to start on; give it instead of `route`, not with it. */
   defaultRoute?: string | undefined;
+  /** Retry policy, merged field by field over the defaults of {@link RetryPolicy}. */
   retry?: OptionalFields<RetryPolicy> | undefined;
+  /** Per-target circuit breaker, merged over the defaults of {@link CircuitBreakerPolicy}. */
   circuitBreaker?: OptionalFields<CircuitBreakerPolicy> | undefined;
+  /** Budget for a whole `decide()` call across all retries, fallbacks and hedges. Default 60 000 ms; `Infinity` for none. */
   timeoutMs?: number | undefined;
+  /** Budget for a single provider request (one attempt of one chunk). Default 15 000 ms; `Infinity` for none. */
   attemptTimeoutMs?: number | undefined;
+  /**
+   * Which errors move on to the next target: a list of error codes or a
+   * predicate (one that throws means no). Default: every error. `aborted`
+   * never falls back; a skipped target (disabled, open circuit, …) always does.
+   */
   fallbackOn?: FallbackPolicy | undefined;
   /** Second opinions for unsure answers. Default: off (`false`/`undefined`). */
   escalate?: EscalationPolicy | false | undefined;
@@ -108,28 +131,41 @@ export interface DecisionClientConfig<Refusals extends boolean = false> {
   hedge?: HedgePolicy | false | undefined;
   /** Return per-question refusals (typed into every answer) instead of failing over. Default false. */
   allowRefusals?: Refusals | undefined;
+  /** Chunks of one target sent at once when the questions exceed its `maxQuestions`. Default 4. */
   maxConcurrentChunks?: number | undefined;
+  /** Event hooks: one object or a list. More can be added later with `on()`. */
   hooks?: DecisionHooks | readonly DecisionHooks[] | undefined;
   /** Receives exceptions thrown by hooks (which never break a request). Default: ignored. */
   onHookError?: HookErrorHandler | undefined;
   /** Custom fetch (proxies, instrumentation, tests). Defaults to `globalThis.fetch`. */
   fetch?: FetchLike | undefined;
-  /** Time source (tests). */
+  /** Time source for timeouts, backoff and cooldowns (tests: `ManualClock`). Default: the system clock. */
   clock?: Clock | undefined;
-  /** Randomness for backoff jitter (tests). */
+  /** Randomness for backoff jitter and generated request ids (tests). Default `Math.random`. */
   random?: RandomSource | undefined;
 }
 
-/** Per-call options. Every field may be `undefined`, which means "use the client's setting". */
+/**
+ * Per-call options. They override the target's and the client's settings;
+ * every field may be `undefined`, which means "use those". `fallbackOn`,
+ * `circuitBreaker` and `maxConcurrentChunks` cannot be set per call.
+ */
 export interface DecideOptions {
-  /** A route name, a target list, or a `"provider/model, ..."` string. */
+  /** A route name, a target list, or a `"provider/model, ..."` string. Default: the client's active route. */
   route?: RouteSpec | undefined;
+  /** Aborts the call: it fails with `aborted`, without falling back. */
   signal?: AbortSignal | undefined;
+  /** Budget for this whole call (`Infinity` for none). Overrides the client's `timeoutMs`. */
   timeoutMs?: number | undefined;
+  /** Budget for a single provider request. Overrides the target's and the client's. */
   attemptTimeoutMs?: number | undefined;
+  /** Merged field by field over the target's retry policy (itself merged over the client's). */
   retry?: OptionalFields<RetryPolicy> | undefined;
+  /** Overrides the client's escalation policy; `false` turns it off for this call. */
   escalate?: EscalationPolicy | false | undefined;
+  /** Overrides the client's hedge policy; `false` turns it off for this call. */
   hedge?: HedgePolicy | false | undefined;
+  /** Overrides the client's `allowRefusals` (and the answer types with it). */
   allowRefusals?: boolean | undefined;
   /** Id for this call, passed to every hook event and returned on the result. Default: generated. */
   requestId?: string | undefined;
@@ -1636,12 +1672,6 @@ function isPlainObjectLike(v: unknown): v is object {
   return typeof v === 'object' && v !== null;
 }
 
-/**
- * Checks the shape of policy fields before they are merged: values of the
- * wrong kind (`retry: false`, `escalate: true`, `fallbackOn: 'timeout'`,
- * `allowRefusals: 'false'` from an env var) would otherwise be dropped or
- * misread silently.
- */
 // Policies are copied (and frozen) when stored: a caller mutating the object
 // it passed must not change validated settings, or a call already running.
 function ownHedge(h: HedgePolicy | false | undefined): HedgePolicy | undefined {
@@ -1658,6 +1688,12 @@ function ownFallbackOn(f: FallbackPolicy): FallbackPolicy {
   return typeof f === 'function' ? f : Object.freeze([...f]);
 }
 
+/**
+ * Checks the shape of policy fields before they are merged: values of the
+ * wrong kind (`retry: false`, `escalate: true`, `fallbackOn: 'timeout'`,
+ * `allowRefusals: 'false'` from an env var) would otherwise be dropped or
+ * misread silently.
+ */
 function checkShapes(
   where: string,
   o: { retry?: unknown; circuitBreaker?: unknown; escalate?: unknown; hedge?: unknown; fallbackOn?: unknown; allowRefusals?: unknown },

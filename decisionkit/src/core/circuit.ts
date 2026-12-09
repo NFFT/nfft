@@ -37,10 +37,25 @@ export interface CircuitSnapshot {
 }
 
 /**
- * Classic three-state breaker. Only infrastructure-type failures count
- * (the ones that are retryable, plus auth/quota problems that indicate the
- * target is unusable right now). Caller mistakes such as invalid requests
- * never open a circuit.
+ * Classic three-state breaker, one per target.
+ *
+ * - `closed`: requests flow; `failureThreshold` consecutive qualifying
+ *   failures open the circuit.
+ * - `open`: requests are refused until `cooldownMs` has passed; it is then
+ *   `half_open`.
+ * - `half_open`: one probe permit is issued at a time; a success closes the
+ *   circuit, a qualifying failure opens it again.
+ *
+ * Every admitted request holds a permit from `tryAcquire()` and reports its
+ * outcome with it (or gives it back with `release()`, e.g. on a caller abort).
+ * `reset()` and every opening start a new generation: outcomes recorded with
+ * a permit of an older generation are ignored, so stale requests can neither
+ * close nor re-open a fresh circuit.
+ *
+ * Only infrastructure-type failures count (the ones that are retryable, plus
+ * auth, permission, quota, not-found and invalid-response errors that indicate
+ * the target is unusable right now). Caller mistakes such as invalid requests
+ * never open a circuit; on a probe they count as a success (the target answered).
  */
 export class CircuitBreaker {
   private state: CircuitState = 'closed';

@@ -364,7 +364,7 @@ export function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/** Non-negative integer token count, tolerating null/absent. */
+/** A token count: a finite non-negative number, else (null, absent, invalid) `undefined`. */
 export function tokenCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
