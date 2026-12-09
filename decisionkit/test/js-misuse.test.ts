@@ -35,7 +35,8 @@ describe('policy values of the wrong kind', () => {
   it.each([
     [{ retry: false }, /config\.retry must be an object such as \{ maxRetries: 0 \}, got false/],
     [{ retry: 3 }, /config\.retry must be an object .*got 3/],
-    [{ retry: null }, /config\.retry must be an object .*got null/],
+    [{ retry: null }, /config\.retry is null: leave it out \(or undefined\) for the default; Infinity, false or \[\] switch things off/],
+    [{ timeoutMs: null }, /config\.timeoutMs is null: leave it out/],
     [{ circuitBreaker: false }, /config\.circuitBreaker must be an object \(to turn it off: \{ enabled: false \}\), got false/],
     [{ escalate: true }, /config\.escalate must be \{ minConfidence \}, a function or false, got true/],
     [{ escalate: 0.8 }, /config\.escalate must be .*got 0\.8/],
@@ -78,6 +79,17 @@ describe('policy values of the wrong kind', () => {
 });
 
 describe('call-shape mistakes', () => {
+  it('providers given as an array explains the keyed object', () => {
+    expect(thrown(() => build({ providers: [{ name: 'local', type: 'ollama' }] })).message).toMatch(
+      /providers must be an object keyed by provider name, e\.g\. \{ local: \{ type: 'ollama' \} \}, not an array/,
+    );
+  });
+
+  it('null per call is rejected like in the config', async () => {
+    const client = build({ providers: providers() });
+    await expect(client.decide(ask, { attemptTimeoutMs: null } as never)).rejects.toThrow(/decide\(\) options\.attemptTimeoutMs is null/);
+  });
+
   it('a signal that is not an AbortSignal is a configuration error, not a TypeError', async () => {
     const a = createMockProvider();
     const client = build({ providers: { a } });

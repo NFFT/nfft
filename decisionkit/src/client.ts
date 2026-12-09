@@ -236,6 +236,9 @@ export class DecisionClient<Refusals extends boolean = false> {
     };
     validateSettings(this.settings);
 
+    if (Array.isArray(config.providers)) {
+      throw configError("providers must be an object keyed by provider name, e.g. { local: { type: 'ollama' } }, not an array");
+    }
     if (!config.providers || typeof config.providers !== 'object' || Object.keys(config.providers).length === 0) {
       throw configError('at least one provider must be configured');
     }
@@ -1540,6 +1543,12 @@ function checkShapes(
   where: string,
   o: { retry?: unknown; circuitBreaker?: unknown; escalate?: unknown; hedge?: unknown; fallbackOn?: unknown; allowRefusals?: unknown },
 ): void {
+  // null is not "none" here: `undefined` means the default, `Infinity` / `false` / `[]` mean none.
+  for (const [key, value] of Object.entries(o)) {
+    if (value === null) {
+      throw configError(`${where}.${key} is null: leave it out (or undefined) for the default; Infinity, false or [] switch things off`);
+    }
+  }
   if (o.retry !== undefined && !isPlainObject(o.retry)) {
     throw configError(`${where}.retry must be an object such as { maxRetries: 0 }, got ${show(o.retry)}`);
   }
