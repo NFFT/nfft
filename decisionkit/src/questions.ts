@@ -285,11 +285,12 @@ export function checkLimits(prepared: Prepared, limits: ProviderLimits): string 
   }
   for (const part of prepared.request.input) {
     if (part.type === 'text' || part.type === 'json') continue;
-    if (part.url !== undefined && !part.url.startsWith('data:') && !limits.mediaUrls) {
+    if (part.url !== undefined && !/^data:/i.test(part.url) && !limits.mediaUrls) {
       return `${part.type} input by URL is not supported (send inline data)`;
     }
     if (part.type === 'image' && limits.imageMimeTypes) {
-      const mime = part.mimeType ?? (typeof part.data === 'string' ? /^data:([^;,]+)/.exec(part.data)?.[1] : undefined);
+      const dataUrl = typeof part.data === 'string' ? part.data : part.url;
+      const mime = part.mimeType ?? (dataUrl !== undefined ? /^data:([^;,]+)/i.exec(dataUrl)?.[1] : undefined);
       if (mime && !limits.imageMimeTypes.includes(mime.toLowerCase())) {
         return `image type ${mime} is not supported (accepted: ${limits.imageMimeTypes.join(', ')})`;
       }

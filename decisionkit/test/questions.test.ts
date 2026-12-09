@@ -376,6 +376,11 @@ describe('checkLimits', () => {
       );
       expect(check(image({ data: 'data:image/jpeg;base64,/9j/4AAQ' }), pngJpeg)).toBeUndefined();
       expect(check(image({ data: 'data:image/png,raw' }), pngJpeg)).toBeUndefined();
+      // As url: an inline image too, so the restriction applies (a skip, not a failed attempt).
+      expect(check(image({ url: 'data:image/webp;base64,UklGR' }), pngJpeg)).toBe(
+        'image type image/webp is not supported (accepted: image/png, image/jpeg)',
+      );
+      expect(check(image({ url: 'DATA:image/jpeg;base64,/9j/4AAQ' }), pngJpeg)).toBeUndefined();
     });
 
     it('prefers the explicit mimeType over the data: URL', () => {
