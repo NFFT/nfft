@@ -112,15 +112,15 @@ function parseBody(text: string): unknown {
 
 /** Parses `retry-after-ms` / `retry-after` (seconds or HTTP-date) headers. */
 export function retryAfterFromHeaders(headers: Headers, nowMs: number = Date.now()): number | undefined {
+  // Plain decimals only: Number() would also take '0x10', '1e3' or 'Infinity'.
+  const DECIMAL = /^\s*\d+(?:\.\d+)?\s*$/;
   const ms = headers.get('retry-after-ms');
-  if (ms !== null && ms.trim() !== '') {
-    const value = Number(ms);
-    if (Number.isFinite(value) && value >= 0) return value;
-  }
+  if (ms !== null && DECIMAL.test(ms)) return Number(ms);
   const raw = headers.get('retry-after');
   if (raw === null || raw.trim() === '') return undefined;
-  const seconds = Number(raw);
-  if (Number.isFinite(seconds)) return seconds >= 0 ? seconds * 1000 : undefined;
+  // delay-seconds (fractions tolerated), or an HTTP-date.
+  if (DECIMAL.test(raw)) return Number(raw) * 1000;
+  if (/^\s*[-+]?[\d.]/.test(raw)) return undefined; // '-5', '0x10', '1e3': not a delay, not a date
   const date = Date.parse(raw);
   if (Number.isNaN(date)) return undefined;
   return Math.max(0, date - nowMs);

@@ -198,6 +198,14 @@ describe('retryAfterFromHeaders', () => {
     expect(parse({ 'retry-after': 'Tue, 08 Dec 2026 10:00:05 GMT' }, now)).toBe(5000);
     expect(parse({ 'retry-after': 'Tue, 08 Dec 2026 09:59:00 GMT' }, now)).toBe(0);
   });
+
+  it('takes plain decimals only: hex, exponents and Infinity are neither a delay nor a date', () => {
+    for (const value of ['0x10', '1e3', 'Infinity', '+5', '5s', '1.']) {
+      expect(parse({ 'retry-after': value }), value).toBeUndefined();
+      expect(parse({ 'retry-after-ms': value, 'retry-after': '2' }), value).toBe(2000);
+    }
+    expect(parse({ 'retry-after': ' 3 ' })).toBe(3000);
+  });
 });
 
 describe('parseDurationMs', () => {
