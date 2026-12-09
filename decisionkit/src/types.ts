@@ -207,7 +207,11 @@ export interface DecisionResult<Q extends QuestionSet = QuestionSet, A = Answers
   targetIndex: number;
   /** Id of this call (`DecideOptions.requestId` or generated), as in hook events. */
   requestId: string;
-  /** A second opinion was sought because an answer was too uncertain (see `escalate`). */
+  /**
+   * A second opinion was sought because an answer was too uncertain (see
+   * `escalate`). It is also true when that second opinion failed and the
+   * earlier answer was returned: `target`/`targetIndex` say which one it is.
+   */
   escalated: boolean;
   /** Another target was started in parallel because one was slow (see `hedge`). */
   hedged: boolean;

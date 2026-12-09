@@ -129,7 +129,6 @@ describe('skipped targets', () => {
       circuitBreaker: { failureThreshold: 1, cooldownMs: 1_000 },
       hooks: { onTargetSkipped: (e) => skipped.push(e.reason.message) },
     });
-    const openedAt = clock.now();
     await client.decide(ask); // a fails: the circuit opens
     await client.decide(ask); // skipped while open
     await clock.advance(1_000);
@@ -139,7 +138,7 @@ describe('skipped targets', () => {
     await clock.advance(500);
     expect((await probe).provider).toBe('a');
 
-    expect(skipped).toEqual([`circuit for a/mock-model is open until t=${openedAt + 1_000}`, 'circuit for a/mock-model is open']);
+    expect(skipped).toEqual(['circuit for a/mock-model is open for another 1000 ms', 'circuit for a/mock-model is open (its probe is running)']);
   });
 });
 
@@ -566,7 +565,7 @@ describe('configuration errors', () => {
   it('an unknown per-call route name lists the named routes, or says there are none', async () => {
     const withRoutes = setup({ a: createMockProvider() }, { routes: { cheap: ['a'], careful: ['a'] } });
     expect((await rejection(withRoutes.decide(ask, { route: 'cheep' }))).message).toBe(
-      'unknown route or provider "cheep" (routes: cheap, careful; providers: a)',
+      'unknown route or provider "cheep" (did you mean "cheap"?) (routes: cheap, careful; providers: a)',
     );
     const without = setup({ a: createMockProvider() });
     expect((await rejection(without.decide(ask, { route: 'cheep' }))).message).toBe('unknown route or provider "cheep" (routes: none; providers: a)');

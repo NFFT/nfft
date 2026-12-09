@@ -133,3 +133,13 @@ describe('the circuit counts by code, not by the retryable flag', () => {
     expect(client.status().targets.find((t) => t.provider === 'oa')!.circuit.state).toBe('closed');
   });
 });
+
+describe('route name typos get a suggestion', () => {
+  it('useRoute and a per-call route name', async () => {
+    const client = createDecisionClient({ providers: { a: createMockProvider() }, routes: { careful: ['a'], cheap: ['a'] } });
+    expect(() => client.useRoute('carefull')).toThrow('unknown route "carefull" (did you mean "careful"?)');
+    expect(() => client.useRoute('zzz')).toThrow('unknown route "zzz" (known routes: careful, cheap)');
+    const error = await caught(client.decide({ input: 'x', questions }, { route: 'carefull' }));
+    expect(error.message).toBe('unknown route or provider "carefull" (did you mean "careful"?) (routes: careful, cheap; providers: a)');
+  });
+});

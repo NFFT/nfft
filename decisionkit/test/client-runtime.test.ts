@@ -60,7 +60,7 @@ describe('named routes', () => {
     expect(() => client.removeRoute('x')).toThrow(/route "x" is active/);
     client.removeRoute('y');
     expect(Object.keys(client.status().routes)).toEqual(['x']);
-    expect(() => client.useRoute('y')).toThrow(/unknown route "y"/);
+    expect(() => client.useRoute('y')).toThrow(/unknown route "y" \(known routes: /);
   });
 
   it('setRoute leaves named-route mode', () => {

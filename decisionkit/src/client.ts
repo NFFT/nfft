@@ -383,7 +383,7 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Activates a named route. */
   useRoute(name: string): this {
-    if (!this.routes.has(name)) throw configError(`unknown route "${name}"`);
+    if (!this.routes.has(name)) throw configError(`unknown route "${name}"${this.routeHint(name)}`);
     this.active = { kind: 'named', name };
     return this;
   }
@@ -740,6 +740,13 @@ export class DecisionClient<Refusals extends boolean = false> {
     return this.active.kind === 'named' ? (this.routes.get(this.active.name) ?? []) : this.active.targets;
   }
 
+  /** ` (did you mean "cheap"?)` for a near-miss route (or provider) name, else ` (known routes: …)`. */
+  private routeHint(name: string, providersToo = false): string {
+    const near = suggest(name, [...this.routes.keys(), ...(providersToo ? this.providers.keys() : [])]);
+    if (near !== undefined) return ` (did you mean "${near}"?)`;
+    return providersToo ? '' : ` (known routes: ${[...this.routes.keys()].join(', ') || 'none'})`;
+  }
+
   private resolveRouteOption(route: RouteSpec | undefined): ResolvedTarget[] {
     if (route === undefined) return this.activeTargets();
     if (typeof route === 'string') {
@@ -748,7 +755,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       // A bare word that is neither a route nor a provider is most likely a mistyped route name.
       if (/^[^\s,/]+$/.test(name) && !this.providers.has(name)) {
         throw configError(
-          `unknown route or provider "${name}" (routes: ${[...this.routes.keys()].join(', ') || 'none'}; providers: ${[...this.providers.keys()].join(', ')})`,
+          `unknown route or provider "${name}"${this.routeHint(name, true)} (routes: ${[...this.routes.keys()].join(', ') || 'none'}; providers: ${[...this.providers.keys()].join(', ')})`,
         );
       }
     }
@@ -1155,7 +1162,9 @@ export class DecisionClient<Refusals extends boolean = false> {
     const permit = breaker.tryAcquire();
     if (!permit) {
       const snap = breaker.snapshot();
-      return skip('circuit_open', `circuit for ${label} is open${snap.retryAt !== undefined ? ` until t=${snap.retryAt}` : ''}`);
+      // Relative, since the clock may be virtual or monotonic; the absolute retryAt is in status().
+      const wait = snap.retryAt !== undefined ? ` for another ${Math.max(0, Math.round(snap.retryAt - this.clock.now()))} ms` : ' (its probe is running)';
+      return skip('circuit_open', `circuit for ${label} is open${wait}`);
     }
     run.onPermit?.(() => breaker.release(permit));
 

@@ -178,7 +178,7 @@ describe('mistakes fail early, with a pointer to the fix', () => {
   it('a mistyped route name is reported as such', async () => {
     const error = await two().decide(request, { route: 'chep' }).catch((e: unknown) => e);
     expect(error).toMatchObject({ code: 'configuration' });
-    expect((error as Error).message).toBe('unknown route or provider "chep" (routes: cheap; providers: gemini, jev)');
+    expect((error as Error).message).toBe('unknown route or provider "chep" (did you mean "cheap"?) (routes: cheap; providers: gemini, jev)');
   });
 
   it('configure() refuses settings it cannot change, even from untyped code', () => {

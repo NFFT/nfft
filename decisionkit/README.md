@@ -339,7 +339,10 @@ timeoutMs, attemptTimeoutMs, retry, escalate, hedge, allowRefusals })`
 `undefined` field means the client's setting). `fallbackOn`, `circuitBreaker`
 and `maxConcurrentChunks` are client-wide only. Where a setting exists at
 several levels, the call's value wins over the route target's
-(`attemptTimeoutMs`), which wins over the client's. Invalid values throw a
+(`attemptTimeoutMs`), which wins over the client's. A `retry` object is merged
+field by field: the client's over the defaults, then a target's, then the
+call's, and `configure({ retry })` over the current one (so `{ maxRetries: 0 }`
+changes only that field). Invalid values throw a
 `configuration` error before any request is sent.
 
 If you keep options in a variable, write `const opts = { … } satisfies
@@ -415,7 +418,8 @@ request); in `decide()`'s own options such an id is a typo and throws a
 `configuration` error. A `multi` answer counts as unsure when any of its options is
 (`max(p, 1 - p)` below the threshold), and a refusal (with `allowRefusals`)
 always does. If the next target fails or the call's deadline expires, the
-earlier answer is still returned (a caller abort still aborts). Note that confidence is not comparable across
+earlier answer is still returned (a caller abort still aborts); `escalated`
+is true either way, and `target` / `targetIndex` tell which answer you got. Note that confidence is not comparable across
 models in an absolute sense; tune thresholds per model.
 
 **Refusals.** OpenAI (and some gateways) can refuse individual questions.
