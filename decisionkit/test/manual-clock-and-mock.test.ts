@@ -84,7 +84,23 @@ describe('auto-advancing ManualClock behaves like real time', () => {
     await clock.sleep(200);
     expect(clock.now() - start).toBe(200);
     expect(fired).toEqual([start + 50]);
+    // Even once everything has settled, the leftover timer does not move time.
+    await flushMicrotasks(5);
+    expect(clock.now() - start).toBe(200);
+    expect(fired).toEqual([start + 50]);
     expect(clock.pendingTimers).toBe(1);
+  });
+
+  it.each([
+    ['auto-advancing', true],
+    ['manual', false],
+  ])('%s: timers due at the same instant fire in the order they were scheduled', async (_name, auto) => {
+    const clock = new ManualClock(auto);
+    const order: string[] = [];
+    for (const name of ['first', 'second', 'third']) clock.setTimer(() => order.push(name), 100);
+    if (auto) await clock.sleep(100);
+    else await clock.advance(100);
+    expect(order).toEqual(['first', 'second', 'third']);
   });
 
   it('an aborted sleep stops the clock where the abort happened', async () => {

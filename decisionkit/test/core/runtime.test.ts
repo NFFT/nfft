@@ -100,6 +100,19 @@ describe('systemClock', () => {
       expect(() => cancel()).not.toThrow();
     });
 
+    it('a timeout timer does not keep the process alive; a sleep (a backoff the caller awaits) does', () => {
+      const unref = vi.fn();
+      const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((() => ({ unref })) as never);
+      try {
+        systemClock.setTimer(() => {}, 100);
+        expect(unref).toHaveBeenCalledTimes(1);
+        void systemClock.sleep(100);
+        expect(unref).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     // setTimeout fires after 1 ms past its 32-bit range (about 24.8 days); a
     // clamp would still fire early. A long timeoutMs must hold for its full length.
     const MAX = 2 ** 31 - 1;
