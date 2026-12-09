@@ -115,12 +115,17 @@ describe('system one wire: configuration', () => {
 
   it.each([
     ['plain HTTP to the vendor host', 'http://ollama.com', undefined],
-    ['a base URL without a scheme', 'ollama.com', undefined],
     ['a fully-qualified host name with a trailing dot', 'https://ollama.com./', 'Bearer cloud'],
   ])('Ollama cloud key scoping: %s', async (_name, baseUrl, auth) => {
     vi.stubEnv('OLLAMA_API_KEY', 'cloud');
     const { call } = await send({ preset: 'ollama', baseUrl });
     expect(call.headers['authorization']).toBe(auth);
+  });
+
+  it.each(['ollama.com', 'localhost:11434', 'ftp://ollama.com', '', 'http://'])('a base URL that is not an http(s) URL is a configuration error: %j', (baseUrl) => {
+    expect(() => createSystemOneProvider('s1', { preset: 'ollama', baseUrl })).toThrow(
+      expect.objectContaining({ code: 'configuration', message: expect.stringMatching(/baseUrl must be an http\(s\) URL/) }),
+    );
   });
 
   it('a missing required key names the provider and model', async () => {

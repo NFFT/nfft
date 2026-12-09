@@ -103,6 +103,13 @@ config is accepted. Hook objects are often class instances with helpers of
 their own, so only functions named like a hook (`onX`, or a near miss such
 as `onsuccess`) are checked, prototype methods included. Call options put on
 the request object are pointed to the second argument of `decide()`.
+Values of the wrong kind get the same treatment, because a merge would drop
+them silently: `retry: false`, `circuitBreaker: false`, `escalate: true`,
+`fallbackOn: 'timeout'` or an unknown code in it, `allowRefusals: 'false'`
+from an env var, a `signal` that is not an `AbortSignal`, a `baseUrl` that is
+not an http(s) URL, and unknown keys in questions and their option specs.
+Async hooks are not awaited, but their rejections go to `onHookError` like
+thrown errors, so a failing metrics sink can never take the process down.
 
 Provider names in routes are deliberately not checked at compile time: the
 type cannot tell a literal typo from a `string[]` read from config, and the

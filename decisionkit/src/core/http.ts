@@ -187,6 +187,24 @@ export function redactUrl(url: string): string {
   return url.replace(/([?&](?:key|api_key|apikey|token)=)[^&]*/gi, '$1***');
 }
 
+/**
+ * Appends an endpoint path to a base URL. Segments the base already ends
+ * with are not repeated, so a `baseUrl` copied with its endpoint
+ * (`http://host:11434/v1/systemone`) or its version (`http://host/v1`) works
+ * like the bare host: `/v1/systemone` is never sent twice.
+ */
 export function joinUrl(base: string, path: string): string {
-  return `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
+  const trimmed = base.replace(/\/+$/, '');
+  const tail = path.replace(/^\/+/, '');
+  const queryAt = trimmed.search(/[?#]/);
+  if (queryAt !== -1 || !tail) return `${trimmed}/${tail}`;
+  const baseSegments = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '').split('/').filter(Boolean);
+  const pathSegments = tail.split('/');
+  for (let k = Math.min(baseSegments.length, pathSegments.length); k > 0; k--) {
+    if (baseSegments.slice(-k).join('/') === pathSegments.slice(0, k).join('/')) {
+      const rest = pathSegments.slice(k).join('/');
+      return rest ? `${trimmed}/${rest}` : trimmed;
+    }
+  }
+  return `${trimmed}/${tail}`;
 }

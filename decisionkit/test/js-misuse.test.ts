@@ -1,0 +1,156 @@
+/**
+ * Mistakes a JavaScript caller makes that TypeScript would have caught, each
+ * found by a plain-JS integration trial. Every one used to be either silent
+ * (a default quietly used instead) or a confusing error; now each fails
+ * early with a message that names the fix.
+ */
+import { describe, expect, it } from 'vitest';
+import { DecisionError, createDecisionClient, q, type DecisionClientConfig } from '../src/index.js';
+import { createMockProvider } from '../src/testing.js';
+
+const ask = { input: 'Is this spam?', questions: { spam: q.boolean('Spam?') } };
+const build = (config: Record<string, unknown>) => createDecisionClient(config as unknown as DecisionClientConfig);
+const providers = () => ({ a: createMockProvider() });
+
+function thrown(fn: () => unknown): DecisionError {
+  try {
+    fn();
+  } catch (error) {
+    expect(error).toBeInstanceOf(DecisionError);
+    return error as DecisionError;
+  }
+  return expect.unreachable('expected a DecisionError');
+}
+
+async function rejected(promise: Promise<unknown>): Promise<DecisionError> {
+  const error = await promise.then(
+    () => expect.unreachable('expected a rejection'),
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(DecisionError);
+  return error as DecisionError;
+}
+
+describe('policy values of the wrong kind', () => {
+  it.each([
+    [{ retry: false }, /config\.retry must be an object such as \{ maxRetries: 0 \}, got false/],
+    [{ retry: 3 }, /config\.retry must be an object .*got 3/],
+    [{ retry: null }, /config\.retry must be an object .*got null/],
+    [{ circuitBreaker: false }, /config\.circuitBreaker must be an object \(to turn it off: \{ enabled: false \}\), got false/],
+    [{ escalate: true }, /config\.escalate must be \{ minConfidence \}, a function or false, got true/],
+    [{ escalate: 0.8 }, /config\.escalate must be .*got 0\.8/],
+    [{ hedge: 800 }, /config\.hedge must be \{ afterMs \} or false, got 800/],
+    [{ allowRefusals: 'false' }, /config\.allowRefusals must be true or false, got "false"/],
+    [{ fallbackOn: 'timeout' }, /config\.fallbackOn must be a list of error codes \(e\.g\. \['timeout', 'server'\]\) or a function, got "timeout"/],
+    [{ fallbackOn: ['timeout', 'rate_limit'] }, /config\.fallbackOn: unknown error code "rate_limit" \(did you mean "rate_limited"\?\)/],
+    [{ escalate: { minConfidence: '0.8' } }, /escalate\.minConfidence must be a number within \[0, 1\], got "0\.8"/],
+    [{ circuitBreaker: { failureThreshold: '5' } }, /circuitBreaker\.failureThreshold must be a number >= 1/],
+    [{ circuitBreaker: { enabled: 'no' } }, /circuitBreaker\.enabled must be true or false, got "no"/],
+  ])('%j is a configuration error naming the fix', (extra, message) => {
+    const error = thrown(() => build({ providers: providers(), ...extra }));
+    expect(error.code).toBe('configuration');
+    expect(error.message).toMatch(message);
+  });
+
+  it('the same checks apply to configure(), per-call options and per-target retry', async () => {
+    const client = build({ providers: providers() });
+    expect(() => client.configure({ escalate: true } as never)).toThrow(/configure\(\)\.escalate must be/);
+    expect(() => client.configure({ fallbackOn: 'server' } as never)).toThrow(/configure\(\)\.fallbackOn must be a list/);
+    await expect(client.decide(ask, { retry: false } as never)).rejects.toThrow(/decide\(\) options\.retry must be an object/);
+    await expect(client.decide(ask, { allowRefusals: 'true' } as never)).rejects.toThrow(/decide\(\) options\.allowRefusals must be true or false/);
+    expect(() => client.setRoute([{ provider: 'a', retry: 2 }] as never)).toThrow(/target "a\/mock-model"\.retry must be an object/);
+  });
+
+  it('the documented "off" spellings and valid values still pass', () => {
+    expect(() =>
+      build({
+        providers: providers(),
+        escalate: false,
+        hedge: false,
+        circuitBreaker: { enabled: false },
+        retry: { maxRetries: 0 },
+        fallbackOn: ['timeout', 'server', 'rate_limited'],
+        allowRefusals: false,
+      }),
+    ).not.toThrow();
+    expect(() => build({ providers: providers(), fallbackOn: () => true, escalate: () => false })).not.toThrow();
+  });
+});
+
+describe('call-shape mistakes', () => {
+  it('a signal that is not an AbortSignal is a configuration error, not a TypeError', async () => {
+    const a = createMockProvider();
+    const client = build({ providers: { a } });
+    for (const signal of [5000, new AbortController(), {}]) {
+      const error = await rejected(client.decide(ask, { signal } as never));
+      expect(error).toMatchObject({ code: 'configuration' });
+      expect(error.message).toMatch(/options\.signal must be an AbortSignal \(e\.g\. controller\.signal\)/);
+    }
+    expect(a.calls).toHaveLength(0);
+  });
+
+  it('decide(input, questions) explains the request object', async () => {
+    const client = build({ providers: providers() });
+    const error = await rejected(client.decide('Is this spam?' as never, ask.questions as never));
+    expect(error.code).toBe('invalid_request');
+    expect(error.message).toMatch(/decide\(\) takes a request object: decide\(\{ input, questions \}, options\), got "Is this spam\?"; for one question use ask\(input, question\)/);
+  });
+
+  it('ask() given a set of questions says it takes one', async () => {
+    const client = build({ providers: providers() });
+    const error = await rejected(client.ask('x', { spam: q.boolean('Spam?'), angry: q.boolean('Angry?') } as never));
+    expect(error.message).toMatch(/expected one question but got a set of questions \(spam, angry\); ask\(\) takes one question, decide\(\) takes a set/);
+  });
+
+  it('on() with an event name explains the hooks object', () => {
+    const client = build({ providers: providers() });
+    expect(() => client.on('success' as never)).toThrow(/on\(\) takes a hooks object, e\.g\. on\(\{ onSuccess\(event\)/);
+  });
+});
+
+describe('question typos', () => {
+  it.each([
+    [q.boolean('D?', { trueDesc: 'yes it is' } as never), /questions\.d: unknown option "trueDesc"/],
+    [{ ...q.multi('Topics?', ['a', 'b']), treshold: 0.2 }, /questions\.d: unknown option "treshold" \(did you mean "threshold"\?\)/],
+    [q.choice('Team?', [{ value: 'a', desc: 'A team' }, 'b'] as never), /questions\.d: option #0: unknown option "desc" \(did you mean "description"\?\)/],
+    [q.score('Urgency?', [{ lable: 'low' }, 'high'] as never), /questions\.d: level #0: unknown option "lable" \(did you mean "label"\?\)/],
+  ])('%j is rejected before any request', async (question, message) => {
+    const a = createMockProvider();
+    const client = build({ providers: { a } });
+    const error = await rejected(client.decide({ input: 'x', questions: { d: question } } as never));
+    expect(error.code).toBe('invalid_request');
+    expect(error.message).toMatch(message);
+    expect(a.calls).toHaveLength(0);
+  });
+});
+
+describe('provider options', () => {
+  it('`model` points to defaultModel and route syntax', () => {
+    expect(thrown(() => build({ providers: { l: { type: 'ollama', model: 'nimble' } } })).message).toMatch(
+      /provider "l" \(ollama\): unknown option "model" \(the provider option is `defaultModel`; a route can also name one: 'provider\/model'\)/,
+    );
+  });
+});
+
+describe('hooks', () => {
+  it('an async hook that rejects goes to onHookError and never becomes an unhandled rejection', async () => {
+    const seen: [unknown, string][] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const client = build({
+        providers: providers(),
+        hooks: { onSuccess: async () => Promise.reject(new Error('metrics DB down')) },
+        onHookError: (error: unknown, hook: string) => seen.push([error, hook]),
+      });
+      const result = await client.decide(ask);
+      expect(result.provider).toBe('a');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(seen).toEqual([[new Error('metrics DB down'), 'onSuccess']]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});

@@ -214,6 +214,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     checkOptionKeys('config', config, CONFIG_KEYS, {
       advice: { fallbacks: "fallbacks follow the primary in `route`: route: ['primary', 'fallback']" },
     });
+    checkShapes('config', config);
     checkPolicyKeys('config', config);
     this.clock = config.clock ?? systemClock;
     this.random = config.random ?? Math.random;
@@ -289,7 +290,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     request: DecisionRequest<Q>,
     options: DecideOptions = {},
   ): Promise<DecisionResult<Q, AnswersFor<Q> | AnswersWithRefusalsFor<Q>>> {
-    const result = await this.execute(request.input, request.questions, options, request);
+    const result = await this.execute(request?.input, request?.questions, options, request);
     return result as unknown as DecisionResult<Q, AnswersFor<Q>>;
   }
 
@@ -467,6 +468,7 @@ export class DecisionClient<Refusals extends boolean = false> {
     checkOptionKeys('configure()', patch, PATCH_KEYS, {
       advice: { route: 'use setRoute()', fallbacks: 'use setFallbacks()', providers: 'use addProvider() / updateProvider()' },
     });
+    checkShapes('configure()', patch);
     checkPolicyKeys('configure()', patch);
     const next: DecisionClientSettings = { ...this.settings };
     if (patch.retry) next.retry = resolveRetryPolicy(this.settings.retry, patch.retry);
@@ -485,6 +487,9 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Subscribes to routing events; returns an unsubscribe function. */
   on(hooks: DecisionHooks): () => void {
+    if (typeof hooks !== 'object' || hooks === null) {
+      throw configError('on() takes a hooks object, e.g. on({ onSuccess(event) { … }, onFailure(event) { … } })');
+    }
     // Hooks objects are often class instances with fields and helpers of their
     // own: only functions named like a hook (`onX`, or a near miss of a hook
     // name such as `onsuccess`) are checked, methods included.
@@ -579,7 +584,8 @@ export class DecisionClient<Refusals extends boolean = false> {
       if (t.attemptTimeoutMs !== undefined && !(t.attemptTimeoutMs > 0)) {
         throw configError(`target "${formatTarget(t)}": attemptTimeoutMs must be positive`);
       }
-      if (t.retry) {
+      if (t.retry !== undefined) {
+        checkShapes(`target "${label}"`, { retry: t.retry });
         checkOptionKeys(`target "${label}": retry`, t.retry, RETRY_KEYS);
         validateRetry(resolveRetryPolicy(t.retry));
       }
@@ -667,6 +673,12 @@ export class DecisionClient<Refusals extends boolean = false> {
     let prepared: Prepared;
     let targets: ResolvedTarget[];
     try {
+      if (request !== undefined && (typeof request !== 'object' || request === null)) {
+        throw new DecisionError({
+          code: 'invalid_request',
+          message: `decide() takes a request object: decide({ input, questions }, options), got ${show(request)}; for one question use ask(input, question)`,
+        });
+      }
       // Call options put on the request by mistake would otherwise be lost.
       checkOptionKeys('decide() request', request, REQUEST_KEYS, { advice: MISPLACED_CALL_OPTIONS });
       validateCallOptions(options);
@@ -1371,7 +1383,11 @@ function positive(name: string, v: number | undefined, allowUndefined = false): 
 
 function validateCallOptions(o: DecideOptions): void {
   checkOptionKeys('decide() options', o, CALL_KEYS);
+  checkShapes('decide() options', o);
   checkPolicyKeys('decide() options', o);
+  if (o.signal !== undefined && !isAbortSignal(o.signal)) {
+    throw configError(`decide() options.signal must be an AbortSignal (e.g. controller.signal), got ${show(o.signal)}`);
+  }
   positive('timeoutMs', o.timeoutMs, true);
   positive('attemptTimeoutMs', o.attemptTimeoutMs, true);
   if (o.retry) validateRetry(resolveRetryPolicy(o.retry));
@@ -1398,7 +1414,9 @@ function validateHedge(h: HedgePolicy): void {
 }
 
 function validateEscalate(e: { minConfidence: number }): void {
-  if (!(e.minConfidence >= 0 && e.minConfidence <= 1)) throw configError('escalate.minConfidence must be within [0, 1]');
+  if (typeof e.minConfidence !== 'number' || !(e.minConfidence >= 0 && e.minConfidence <= 1)) {
+    throw configError(`escalate.minConfidence must be a number within [0, 1], got ${show(e.minConfidence)}`);
+  }
 }
 
 function validateSettings(s: DecisionClientSettings): void {
@@ -1406,7 +1424,10 @@ function validateSettings(s: DecisionClientSettings): void {
   positive('attemptTimeoutMs', s.attemptTimeoutMs);
   positive('maxConcurrentChunks', s.maxConcurrentChunks);
   validateRetry(s.retry);
-  if (!(s.circuitBreaker.failureThreshold >= 1)) throw configError('circuitBreaker.failureThreshold must be >= 1');
+  const cb = s.circuitBreaker;
+  if (typeof cb.enabled !== 'boolean') throw configError(`circuitBreaker.enabled must be true or false, got ${show(cb.enabled)}`);
+  if (typeof cb.failureThreshold !== 'number' || !(cb.failureThreshold >= 1)) throw configError('circuitBreaker.failureThreshold must be a number >= 1');
+  if (typeof cb.cooldownMs !== 'number' || !(cb.cooldownMs >= 0)) throw configError('circuitBreaker.cooldownMs must be a non-negative number');
   if (s.hedge !== undefined) validateHedge(s.hedge);
   if (typeof s.escalate === 'object') validateEscalate(s.escalate);
 }
@@ -1477,4 +1498,72 @@ function checkPolicyKeys(where: string, o: { retry?: unknown; circuitBreaker?: u
   if ('circuitBreaker' in o) checkOptionKeys(`${where}.circuitBreaker`, o.circuitBreaker, CIRCUIT_KEYS);
   checkOptionKeys(`${where}.hedge`, o.hedge, HEDGE_KEYS);
   checkOptionKeys(`${where}.escalate`, o.escalate, ESCALATE_KEYS);
+}
+
+const ERROR_CODES = Object.keys({
+  authentication: 0,
+  permission: 0,
+  invalid_request: 0,
+  not_found: 0,
+  rate_limited: 0,
+  quota_exceeded: 0,
+  overloaded: 0,
+  server: 0,
+  timeout: 0,
+  network: 0,
+  aborted: 0,
+  unsupported: 0,
+  invalid_response: 0,
+  content_blocked: 0,
+  circuit_open: 0,
+  configuration: 0,
+  all_targets_failed: 0,
+} satisfies Record<DecisionErrorCode, 0>);
+
+const isPlainObject = (v: unknown): v is object => isPlainObjectLike(v) && !Array.isArray(v);
+const show = (v: unknown): string => (typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) ? 'an array' : v === null ? 'null' : typeof v === 'object' ? 'an object' : String(v));
+
+function isAbortSignal(v: unknown): v is AbortSignal {
+  return isPlainObjectLike(v) && typeof (v as AbortSignal).aborted === 'boolean' && typeof (v as AbortSignal).addEventListener === 'function';
+}
+function isPlainObjectLike(v: unknown): v is object {
+  return typeof v === 'object' && v !== null;
+}
+
+/**
+ * Checks the shape of policy fields before they are merged: values of the
+ * wrong kind (`retry: false`, `escalate: true`, `fallbackOn: 'timeout'`,
+ * `allowRefusals: 'false'` from an env var) would otherwise be dropped or
+ * misread silently.
+ */
+function checkShapes(
+  where: string,
+  o: { retry?: unknown; circuitBreaker?: unknown; escalate?: unknown; hedge?: unknown; fallbackOn?: unknown; allowRefusals?: unknown },
+): void {
+  if (o.retry !== undefined && !isPlainObject(o.retry)) {
+    throw configError(`${where}.retry must be an object such as { maxRetries: 0 }, got ${show(o.retry)}`);
+  }
+  if (o.circuitBreaker !== undefined && !isPlainObject(o.circuitBreaker)) {
+    throw configError(`${where}.circuitBreaker must be an object (to turn it off: { enabled: false }), got ${show(o.circuitBreaker)}`);
+  }
+  if (o.escalate !== undefined && o.escalate !== false && typeof o.escalate !== 'function' && !isPlainObject(o.escalate)) {
+    throw configError(`${where}.escalate must be { minConfidence }, a function or false, got ${show(o.escalate)}`);
+  }
+  if (o.hedge !== undefined && o.hedge !== false && !isPlainObject(o.hedge)) {
+    throw configError(`${where}.hedge must be { afterMs } or false, got ${show(o.hedge)}`);
+  }
+  if (o.allowRefusals !== undefined && typeof o.allowRefusals !== 'boolean') {
+    throw configError(`${where}.allowRefusals must be true or false, got ${show(o.allowRefusals)}`);
+  }
+  const f = o.fallbackOn;
+  if (f !== undefined && typeof f !== 'function') {
+    if (!Array.isArray(f)) throw configError(`${where}.fallbackOn must be a list of error codes (e.g. ['timeout', 'server']) or a function, got ${show(f)}`);
+    for (const code of f) {
+      if (typeof code === 'string' && ERROR_CODES.includes(code)) continue;
+      const hint = typeof code === 'string' ? suggest(code, ERROR_CODES) : undefined;
+      throw configError(
+        `${where}.fallbackOn: unknown error code ${show(code)}${hint ? ` (did you mean "${hint}"?)` : ''}; codes: ${ERROR_CODES.join(', ')}`,
+      );
+    }
+  }
 }

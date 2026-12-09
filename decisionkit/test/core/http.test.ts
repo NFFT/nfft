@@ -287,6 +287,15 @@ describe('URL and header helpers', () => {
   it('joins base and path with exactly one slash', () => {
     expect(joinUrl('https://x/v1', 'decide')).toBe('https://x/v1/decide');
     expect(joinUrl('https://x/v1//', '//decide')).toBe('https://x/v1/decide');
+    // A base that already ends with (part of) the endpoint path does not repeat it.
+    expect(joinUrl('http://h:11434/v1/systemone', '/v1/systemone')).toBe('http://h:11434/v1/systemone');
+    expect(joinUrl('http://h:11434/v1/systemone/', '/v1/systemone')).toBe('http://h:11434/v1/systemone');
+    expect(joinUrl('http://h:11434/v1', '/v1/systemone')).toBe('http://h:11434/v1/systemone');
+    expect(joinUrl('https://api.openai.com/v1/decisions', '/decisions')).toBe('https://api.openai.com/v1/decisions');
+    expect(joinUrl('https://openrouter.ai/api', '/v1/systemone')).toBe('https://openrouter.ai/api/v1/systemone');
+    // Only whole segments overlap, and the host never counts.
+    expect(joinUrl('http://h/v10', '/v1/systemone')).toBe('http://h/v10/v1/systemone');
+    expect(joinUrl('http://v1', '/v1/systemone')).toBe('http://v1/v1/systemone');
   });
 
   it('lower-cases header names; a later spelling of the same name wins', () => {

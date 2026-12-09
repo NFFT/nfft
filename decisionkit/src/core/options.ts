@@ -1,4 +1,4 @@
-import { DecisionError } from './errors.js';
+import { DecisionError, type DecisionErrorCode } from './errors.js';
 
 /**
  * `Partial<T>` whose fields also accept `undefined` (meaning: the default),
@@ -26,6 +26,8 @@ export interface OptionKeyCheck {
   advice?: Readonly<Record<string, string>>;
   /** Also checks functions inherited from class prototypes (hooks defined as methods). */
   inherited?: boolean;
+  /** Error code to throw. Default `configuration`. */
+  code?: DecisionErrorCode;
 }
 
 /**
@@ -43,7 +45,7 @@ export function checkOptionKeys(where: string, value: unknown, known: readonly s
     const advice = check.advice?.[key];
     const hint = advice ? ` (${advice})` : (h => (h ? ` (did you mean "${h}"?)` : ''))(suggest(key, known));
     throw new DecisionError({
-      code: 'configuration',
+      code: check.code ?? 'configuration',
       message: `${where}: unknown option "${key}"${hint}; known options: ${known.join(', ')}`,
     });
   }
@@ -83,7 +85,10 @@ export function suggest(key: string, known: readonly string[]): string | undefin
       bestDistance = d;
     }
   }
-  return best;
+  if (best !== undefined) return best;
+  // Otherwise an abbreviation of exactly one known key ("desc" → "description").
+  const extending = lower.length >= 4 ? known.filter((k) => k.toLowerCase().startsWith(lower)) : [];
+  return extending.length === 1 ? extending[0] : undefined;
 }
 
 function commonPrefix(a: string, b: string): number {
@@ -92,14 +97,16 @@ function commonPrefix(a: string, b: string): number {
   return i;
 }
 
+/** Edit distance where swapping two adjacent letters is one edit ("lable" → "label"). */
 function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
   for (let i = 1; i <= a.length; i++) {
-    const current = [i];
     for (let j = 1; j <= b.length; j++) {
-      current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) best = Math.min(best, d[i - 2]![j - 2]! + 1);
+      d[i]![j] = best;
     }
-    previous = current;
   }
-  return previous[b.length]!;
+  return d[a.length]![b.length]!;
 }

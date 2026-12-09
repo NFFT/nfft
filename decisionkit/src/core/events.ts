@@ -102,18 +102,25 @@ export function emit<K extends keyof DecisionHooks>(
   event: Parameters<NonNullable<DecisionHooks[K]>>[0],
   onError?: HookErrorHandler,
 ): void {
+  // Instrumentation must never break the request path, not even through
+  // the error handler, and an async hook's rejection must not go unhandled.
+  const report = (error: unknown): void => {
+    try {
+      onError?.(error, name);
+    } catch {
+      // ignored
+    }
+  };
   for (const h of hooks) {
-    const fn = h[name] as ((e: typeof event) => void) | undefined;
+    const fn = h[name] as ((e: typeof event) => unknown) | undefined;
     if (!fn) continue;
     try {
-      fn.call(h, event);
-    } catch (error) {
-      // Instrumentation must never break the request path.
-      try {
-        onError?.(error, name);
-      } catch {
-        // not even the error handler
+      const returned = fn.call(h, event);
+      if (returned !== null && typeof returned === 'object' && typeof (returned as PromiseLike<unknown>).then === 'function') {
+        Promise.resolve(returned).then(undefined, report);
       }
+    } catch (error) {
+      report(error);
     }
   }
 }

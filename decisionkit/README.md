@@ -231,7 +231,10 @@ questions, omits OpenAI-only fields and does not read `OPENAI_API_KEY`).
 
 Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
 `headers`, `limits` (override detected limits, e.g. a local model that accepts
-255 options). Protocol-specific options:
+255 options). `baseUrl` is the server root (`http://gpu-box:11434`); the
+endpoint path is appended, and segments the URL already ends with are not
+repeated, so the full endpoint from the table above, or a URL ending in `/v1`,
+works too. Protocol-specific options:
 
 ```ts sketch
 { type: 'openai', organization, project, safetyIdentifier, promptCacheKey,
@@ -281,6 +284,7 @@ createDecisionClient({
   providers: { … },
   route: [...],
   routes: { cheap: ['local', 'jev'], careful: ['gemini', 'openai'] }, // named routes
+  defaultRoute: undefined,   // or 'cheap': start on a named route instead of `route`
   retry: { maxRetries: 2, initialDelayMs: 250, maxDelayMs: 8000, multiplier: 2,
            jitter: 'full', maxRetryAfterMs: 20000 },                    // defaults shown
   circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 30000 }, // see below
@@ -290,6 +294,8 @@ createDecisionClient({
   maxConcurrentChunks: 4,
   hedge: false,              // e.g. { afterMs: 800 }, see below
   allowRefusals: false,
+  hooks: { onFallback: (e) => console.warn(`${e.from.label} failed, trying ${e.to.label}`) }, // see Observability
+  onHookError: (error, hook) => console.error(hook, error),
 });
 ```
 
@@ -479,7 +485,8 @@ const off = decisions.on({
 });
 ```
 
-Hooks run synchronously and their exceptions are swallowed. Every result also
+Hooks run synchronously; an async hook is not awaited. Their exceptions and
+rejections are swallowed (see `onHookError` below). Every result also
 carries `attempts`, `durationMs`, `usage` (summed across chunks), provider
 `requestIds`, `warnings` (lossy conversions) and the `raw` response bodies,
 plus `targetIndex` (0 = primary answered), `escalated`, `hedged` and the
@@ -492,8 +499,8 @@ and traces; both appear on every hook event:
 await decisions.decide(request, { requestId: ticket.id, metadata: { tenant, traceId } });
 ```
 
-Hook exceptions never break a request; pass `onHookError: (error, hook) => …`
-in the config to see them. Event payloads: `target`/`from`/`to` are
+Hook exceptions and async hook rejections never break a request (nor the
+process); pass `onHookError: (error, hook) => …` in the config to see them. Event payloads: `target`/`from`/`to` are
 `{ label, provider, model }` objects (in `result.attempts` the `target` is the
 label string); `onTargetSkipped`'s `reason` is a `DecisionError` (`configuration`
 for a disabled target, `unsupported` for limits, `circuit_open`);
@@ -545,7 +552,9 @@ createMockProvider({
 ```
 
 Questions you leave out get deterministic defaults (booleans 0.8, the first
-option, the highest level).
+option, the highest level). Any value may also be a raw answer from `answer`
+(also exported by `decisionkit/testing`), e.g. `answer.refusal('policy')` to test
+refusal handling.
 
 You can also inject `fetch` (any WHATWG-compatible implementation), a `clock`
 and a `random` source into the client for fully deterministic tests.

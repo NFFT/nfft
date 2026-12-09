@@ -99,3 +99,21 @@ describe('types: allowRefusals: undefined means no refusals, like leaving it out
     expect(unset.status().settings.allowRefusals).toBe(false);
   });
 });
+
+describe('baseUrl given with its endpoint path', () => {
+  const cases: [string, ProviderConfig, string][] = [
+    ['ollama, the README endpoint copied', { type: 'ollama', baseUrl: 'http://gpu:11434/v1/systemone', defaultModel: 'm' }, 'http://gpu:11434/v1/systemone'],
+    ['ollama, up to the version', { type: 'ollama', baseUrl: 'http://gpu:11434/v1', defaultModel: 'm' }, 'http://gpu:11434/v1/systemone'],
+    ['openai, the README endpoint copied', { type: 'openai', apiKey: 'k', baseUrl: 'https://api.openai.com/v1/decisions' }, 'https://api.openai.com/v1/decisions'],
+    [
+      'gemini, the README endpoint copied',
+      { type: 'gemini', apiKey: 'k', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/decisions' },
+      'https://generativelanguage.googleapis.com/v1beta/decisions',
+    ],
+  ];
+  for (const [name, config, expected] of cases) {
+    it(`${name} is not repeated`, async () => {
+      expect((await capture(config)).url.split('?')[0]).toBe(expected);
+    });
+  }
+});

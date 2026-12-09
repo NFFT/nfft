@@ -424,6 +424,25 @@ const LIMIT_KEYS = keysOf<ProviderLimits>()([
 
 /** Rejects unknown keys in a provider's options (and its `limits`), naming the provider. */
 export function checkProviderOptions(where: string, options: object, protocolKeys: readonly string[], ignore: readonly string[] = []): void {
-  checkOptionKeys(where, options, [...BASE_OPTION_KEYS, ...protocolKeys], { ignore });
+  checkOptionKeys(where, options, [...BASE_OPTION_KEYS, ...protocolKeys], {
+    ignore,
+    advice: { model: "the provider option is `defaultModel`; a route can also name one: 'provider/model'" },
+  });
+  const baseUrl = (options as { baseUrl?: unknown }).baseUrl;
+  if (baseUrl !== undefined && !(typeof baseUrl === 'string' && /^https?:\/\/[^/?#\s]+/i.test(baseUrl) && parses(baseUrl))) {
+    throw new DecisionError({
+      code: 'configuration',
+      message: `${where}: baseUrl must be an http(s) URL such as "http://localhost:11434", got ${JSON.stringify(baseUrl)}`,
+    });
+  }
   checkOptionKeys(`${where}: limits`, (options as { limits?: unknown }).limits, LIMIT_KEYS);
+}
+
+function parses(url: string): boolean {
+  try {
+    new URL(url);
+    return true;
+  } catch {
+    return false;
+  }
 }

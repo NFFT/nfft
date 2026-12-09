@@ -1,4 +1,5 @@
 import { DecisionError } from './core/errors.js';
+import { checkOptionKeys, keysOf } from './core/options.js';
 import type { PreparedQuestion, PreparedRequest, ProviderLimits } from './providers/types.js';
 import type {
   BooleanQuestion,
@@ -82,6 +83,22 @@ export interface Prepared {
 
 const CONTROL_OR_EDGE_SPACE = /[\u0000-\u001f\u007f]|^\s|\s$/;
 
+// Keys accepted at runtime (see checkOptionKeys); keysOf keeps them in step with the types.
+const QUESTION_KEYS: Record<Question['type'], readonly string[]> = {
+  boolean: keysOf<BooleanQuestion>()(['type', 'instructions', 'trueDescription', 'falseDescription']),
+  choice: keysOf<ChoiceQuestion>()(['type', 'instructions', 'options']),
+  score: keysOf<ScoreQuestion>()(['type', 'instructions', 'levels']),
+  multi: keysOf<MultiQuestion>()(['type', 'instructions', 'options', 'threshold']),
+};
+const OPTION_SPEC_KEYS = keysOf<OptionSpec>()(['value', 'description']);
+const LEVEL_SPEC_KEYS = keysOf<LevelSpec>()(['label', 'description']);
+
+/** `{ a: q.boolean(…), b: q.choice(…) }` passed where one question belongs. */
+function looksLikeQuestionSet(value: object): boolean {
+  const entries = Object.values(value);
+  return entries.length > 0 && entries.every((v) => typeof v === 'object' && v !== null && typeof (v as { type?: unknown }).type === 'string');
+}
+
 function invalid(message: string): DecisionError {
   return new DecisionError({ code: 'invalid_request', message });
 }
@@ -93,6 +110,7 @@ export function normalizeOptions(raw: readonly (string | OptionSpec)[] | undefin
     if (typeof entry !== 'string' && (typeof entry !== 'object' || entry === null)) {
       throw invalid(`${where}: option #${i} must be a string or { value, description }`);
     }
+    if (typeof entry === 'object') checkOptionKeys(`${where}: option #${i}`, entry, OPTION_SPEC_KEYS, { code: 'invalid_request' });
     const option: OptionSpec = typeof entry === 'string' ? { value: entry } : { ...entry };
     if (typeof option.value !== 'string' || option.value.length === 0) {
       throw invalid(`${where}: option #${i} must have a non-empty string value`);
@@ -114,6 +132,7 @@ export function normalizeLevels(raw: readonly (string | LevelSpec)[] | undefined
     if (typeof entry !== 'string' && (typeof entry !== 'object' || entry === null)) {
       throw invalid(`${where}: level #${i} must be a string or { label, description }`);
     }
+    if (typeof entry === 'object') checkOptionKeys(`${where}: level #${i}`, entry, LEVEL_SPEC_KEYS, { code: 'invalid_request' });
     const level: LevelSpec = typeof entry === 'string' ? { label: entry } : { ...entry };
     if (typeof level.label !== 'string' || level.label.trim() === '') {
       throw invalid(`${where}: level #${i} must have a non-empty label`);
@@ -186,6 +205,11 @@ export function prepareRequest(input: DecisionInput, questions: QuestionSet): Pr
     if (typeof question !== 'object' || question === null || Array.isArray(question)) {
       throw invalid(`${where}: expected a question object (use the q.* builders)`);
     }
+    if ((question as { type?: unknown }).type === undefined && looksLikeQuestionSet(question)) {
+      throw invalid(`${where}: expected one question but got a set of questions (${Object.keys(question).join(', ')}); ask() takes one question, decide() takes a set`);
+    }
+    const known = QUESTION_KEYS[(question as { type?: unknown }).type as Question['type']];
+    if (known) checkOptionKeys(where, question, known, { code: 'invalid_request' });
     const instructions = requireInstructions(question, where);
     switch (question?.type) {
       case 'boolean': {
