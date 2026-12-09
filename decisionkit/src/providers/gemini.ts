@@ -8,7 +8,7 @@
  * Note: the route only exists on `v1beta` (and `v1alpha`); `v1` 404s even
  * though the official SDKs default to it.
  */
-import { DecisionError } from '../core/errors.js';
+import { DecisionError, reclassify } from '../core/errors.js';
 import { firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { HttpResponse } from '../core/http.js';
 import type { InputPart, Usage } from '../types.js';
@@ -355,18 +355,7 @@ function geminiError(res: HttpResponse, provider: string, model: string): Decisi
   if (res.status === 400 && errorInfoReasons(res.body).includes('API_KEY_INVALID')) code = 'authentication';
   else if (res.status === 400 && error.providerCode === 'FAILED_PRECONDITION') code = 'permission';
   else if (res.status === 400 && namesSafetyBlock(error, res.body)) code = 'content_blocked';
-  if (code === undefined || code === error.code) return error;
-  return new DecisionError({
-    code,
-    message: error.message,
-    provider,
-    model,
-    body: error.body,
-    ...(error.status !== undefined && { status: error.status }),
-    ...(error.providerCode !== undefined && { providerCode: error.providerCode }),
-    ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
-    ...(error.requestId !== undefined && { requestId: error.requestId }),
-  });
+  return code === undefined || code === error.code ? error : reclassify(error, { code });
 }
 
 /**

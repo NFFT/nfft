@@ -10,6 +10,7 @@ import {
   codeForStatus,
   isAbortError,
   isDecisionError,
+  reclassify,
   toDecisionError,
   type AttemptRecord,
 } from '../../src/core/errors.js';
@@ -214,5 +215,47 @@ describe('isAbortError', () => {
     expect(isAbortError('AbortError')).toBe(false);
     expect(isAbortError(null)).toBe(false);
     expect(isAbortError(undefined)).toBe(false);
+  });
+});
+
+describe('reclassify', () => {
+  const cause = new Error('root');
+  const original = new DecisionError({
+    code: 'server',
+    message: 'boom',
+    status: 501,
+    provider: 'p',
+    model: 'm',
+    retryAfterMs: 1200,
+    requestId: 'req-1',
+    providerCode: 'NOT_IMPLEMENTED',
+    body: { error: 'x' },
+    cause,
+  });
+
+  it('changes the code, re-derives retryable from it, and keeps every other field', () => {
+    const e = reclassify(original, { code: 'unsupported' });
+    expect(e).not.toBe(original);
+    expect(e).toMatchObject({
+      code: 'unsupported',
+      retryable: false,
+      message: 'boom',
+      status: 501,
+      provider: 'p',
+      model: 'm',
+      retryAfterMs: 1200,
+      requestId: 'req-1',
+      providerCode: 'NOT_IMPLEMENTED',
+      body: { error: 'x' },
+    });
+    expect(e.cause).toBe(cause);
+    expect(reclassify(new DecisionError({ code: 'invalid_request', message: 'q' }), { code: 'rate_limited' }).retryable).toBe(true);
+  });
+
+  it('changes only retryable when no code is given, and an explicit retryable wins over the code', () => {
+    expect(reclassify(original, { retryable: false })).toMatchObject({ code: 'server', retryable: false });
+    expect(reclassify(original, { code: 'timeout', retryable: false })).toMatchObject({ code: 'timeout', retryable: false });
+    const notRetryable = new DecisionError({ code: 'server', message: 'x', retryable: false });
+    expect(reclassify(notRetryable, {}).retryable).toBe(false);
   });
 });

@@ -189,6 +189,28 @@ function mostRelevant(attempts: readonly AttemptRecord[]): DecisionError | undef
   )?.error;
 }
 
+/**
+ * A copy of `error` with a different `code` and/or `retryable`, keeping every
+ * other field (status, ids, body, cause, retry advice). Changing only the code
+ * re-derives `retryable` from it.
+ */
+export function reclassify(error: DecisionError, change: { code?: DecisionErrorCode; retryable?: boolean }): DecisionError {
+  const code = change.code ?? error.code;
+  return new DecisionError({
+    code,
+    message: error.message,
+    retryable: change.retryable ?? (change.code === undefined ? error.retryable : RETRYABLE_CODES.has(code)),
+    ...(error.status !== undefined && { status: error.status }),
+    ...(error.provider !== undefined && { provider: error.provider }),
+    ...(error.model !== undefined && { model: error.model }),
+    ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
+    ...(error.requestId !== undefined && { requestId: error.requestId }),
+    ...(error.providerCode !== undefined && { providerCode: error.providerCode }),
+    ...(error.body !== undefined && { body: error.body }),
+    ...(error.cause !== undefined && { cause: error.cause }),
+  });
+}
+
 export function isDecisionError(value: unknown): value is DecisionError {
   return value instanceof DecisionError;
 }

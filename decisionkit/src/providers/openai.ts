@@ -11,7 +11,7 @@
  * and 64 questions, OpenAI-only fields are dropped, no key is required and
  * there is no default model.
  */
-import { DecisionError } from '../core/errors.js';
+import { DecisionError, reclassify } from '../core/errors.js';
 import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { InputPart, LevelSpec, Usage } from '../types.js';
 import {
@@ -474,17 +474,5 @@ function applyShouldRetry(error: DecisionError, header: string | null): Decision
   const advice = header?.trim().toLowerCase();
   const retryable = advice === 'true' ? true : advice === 'false' ? false : undefined;
   if (retryable === undefined || retryable === error.retryable) return error;
-  return new DecisionError({
-    code: error.code,
-    message: error.message,
-    retryable,
-    ...(error.status !== undefined && { status: error.status }),
-    ...(error.provider !== undefined && { provider: error.provider }),
-    ...(error.model !== undefined && { model: error.model }),
-    ...(error.retryAfterMs !== undefined && { retryAfterMs: error.retryAfterMs }),
-    ...(error.requestId !== undefined && { requestId: error.requestId }),
-    ...(error.providerCode !== undefined && { providerCode: error.providerCode }),
-    ...(error.body !== undefined && { body: error.body }),
-    ...(error.cause !== undefined && { cause: error.cause }),
-  });
+  return reclassify(error, { retryable });
 }

@@ -18,7 +18,7 @@
  * schema, OpenRouter SDK) and docs/protocols/local.md (each server's own
  * repo/docs).
  */
-import { DecisionError } from '../core/errors.js';
+import { DecisionError, reclassify } from '../core/errors.js';
 import { appendPath, firstHeader, joinUrl, sendJson, serializeJson } from '../core/http.js';
 import type { HttpResponse } from '../core/http.js';
 import type { InputPart, MediaPart, Modality, Usage } from '../types.js';
@@ -538,18 +538,7 @@ function unsupported(ctx: { provider: string; model: string }, message: string):
  */
 function toError(res: HttpResponse, provider: string, model: string, requestIdHeaders: readonly string[]): DecisionError {
   const err = errorFromResponse(res, { provider, model, requestIdHeaders });
-  if (res.status !== 501) return err;
-  return new DecisionError({
-    code: 'unsupported',
-    message: err.message,
-    retryable: false,
-    status: res.status,
-    provider,
-    model,
-    ...(err.providerCode !== undefined && { providerCode: err.providerCode }),
-    ...(err.requestId !== undefined && { requestId: err.requestId }),
-    body: err.body,
-  });
+  return res.status === 501 ? reclassify(err, { code: 'unsupported' }) : err;
 }
 
 interface ParseCtx {
