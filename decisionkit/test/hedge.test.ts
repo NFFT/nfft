@@ -210,7 +210,7 @@ describe('hedging edge cases', () => {
     expect(events[0]).toBe('hedge -> c/mock-model');
     expect(skipped).toEqual(['b/mock-model']);
     expect(result.attempts.map((x) => [x.target, x.error?.code])).toEqual([
-      ['b/mock-model', 'configuration'],
+      ['b/mock-model', 'disabled'],
       ['c/mock-model', undefined],
       ['a/mock-model', 'aborted'],
     ]);

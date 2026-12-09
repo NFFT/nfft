@@ -45,7 +45,7 @@ export async function sendJson(ctx: HttpContext, req: HttpRequest): Promise<Http
     if (isAbortError(error) || ctx.signal.aborted) throw error;
     throw new DecisionError({
       code: 'network',
-      message: `Request to ${redactUrl(req.url)} failed: ${error instanceof Error ? error.message : String(error)}`,
+      message: `Request to ${redactUrl(req.url)} failed: ${describeFetchError(error)}`,
       provider: ctx.provider,
       model: ctx.model,
       cause: error,
@@ -227,4 +227,22 @@ export function appendPath(base: string, path: string): string {
 function splitQuery(url: string): [string, string] {
   const at = url.search(/[?#]/);
   return at === -1 ? [url, ''] : [url.slice(0, at), url.slice(at)];
+}
+
+/**
+ * A fetch failure's message plus its root cause: Node's fetch reports every
+ * connection problem as "fetch failed" and keeps ECONNREFUSED, ENOTFOUND or
+ * the TLS error in `cause`.
+ */
+export function describeFetchError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const parts: string[] = [];
+  let cause = error instanceof Error ? error.cause : undefined;
+  for (let depth = 0; cause !== undefined && cause !== null && depth < 4; depth++) {
+    const c = cause as { code?: unknown; message?: unknown; cause?: unknown };
+    const text = typeof c.message === 'string' && c.message ? c.message : typeof c.code === 'string' ? c.code : undefined;
+    if (text && !message.includes(text) && !parts.includes(text)) parts.push(text);
+    cause = c.cause;
+  }
+  return parts.length ? `${message} (${parts.join(': ')})` : message;
 }

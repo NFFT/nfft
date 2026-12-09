@@ -278,3 +278,14 @@ describe('mock provider limits', () => {
     expect(a.limits("m")).not.toBe(b.limits("m"));
   });
 });
+
+describe('numbers read from env vars', () => {
+  it.each([
+    [{ retry: { maxRetries: Number('') + NaN } }, 'retry.maxRetries must be a non-negative integer, got NaN'],
+    [{ retry: { maxRetries: '2' } }, 'retry.maxRetries must be a non-negative integer, got "2"'],
+    [{ timeoutMs: Number('abc') }, 'timeoutMs must be a positive number (Infinity for no limit), got NaN'],
+    [{ hedge: { afterMs: '50' } }, 'hedge.afterMs must be a non-negative finite number, got "50"'],
+  ])('%j names the value it got', (config, message) => {
+    expect(thrown(() => build({ providers: providers(), ...config })).message).toBe(message);
+  });
+});

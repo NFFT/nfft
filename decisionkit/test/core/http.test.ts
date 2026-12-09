@@ -5,10 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DecisionError } from '../../src/core/errors.js';
+import { createDecisionClient, q } from '../../src/index.js';
 import {
+  appendPath,
+  describeFetchError,
   firstHeader,
   httpError,
-  appendPath,
   joinUrl,
   lowercaseHeaders,
   parseDurationMs,
@@ -312,5 +314,32 @@ describe('URL and header helpers', () => {
   it('lower-cases header names; a later spelling of the same name wins', () => {
     expect(lowercaseHeaders({ 'X-Key': 'a', 'x-key': 'b', Accept: 'c' })).toEqual({ 'x-key': 'b', accept: 'c' });
     expect(lowercaseHeaders(undefined)).toEqual({});
+  });
+});
+
+describe('network errors name their root cause', () => {
+  it('appends the cause chain that fetch hides behind "fetch failed"', () => {
+    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:59999'), { code: 'ECONNREFUSED' });
+    expect(describeFetchError(new TypeError('fetch failed', { cause: refused }))).toBe('fetch failed (connect ECONNREFUSED 127.0.0.1:59999)');
+    expect(describeFetchError(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } }))).toBe('fetch failed (ENOTFOUND)');
+    const nested = new Error('outer', { cause: new Error('middle', { cause: new Error('root') }) });
+    expect(describeFetchError(nested)).toBe('outer (middle: root)');
+    expect(describeFetchError(new Error('timeout: boom', { cause: new Error('boom') }))).toBe('timeout: boom');
+    expect(describeFetchError('plain')).toBe('plain');
+  });
+
+  it('a client call against a refused port says so in the error message', async () => {
+    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:59999'), { code: 'ECONNREFUSED' });
+    const client = createDecisionClient({
+      providers: { local: { type: 'ollama', defaultModel: 'm' } },
+      retry: { maxRetries: 0 },
+      fetch: async () => {
+        throw new TypeError('fetch failed', { cause: refused });
+      },
+    });
+    const error = await client.decide({ input: 'x', questions: { a: q.boolean('?') } }).catch((e: DecisionError) => e);
+    expect(error.attempts[0]!.error!.message).toBe(
+      'Request to http://localhost:11434/v1/systemone failed: fetch failed (connect ECONNREFUSED 127.0.0.1:59999)',
+    );
   });
 });

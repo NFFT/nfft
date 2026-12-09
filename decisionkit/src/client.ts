@@ -1043,7 +1043,7 @@ export class DecisionClient<Refusals extends boolean = false> {
       return { ok: false, skipped: true, error };
     };
 
-    if (this.isDisabled(target)) return skip('configuration', `target ${label} is disabled`);
+    if (this.isDisabled(target)) return skip('disabled', `target ${label} is disabled`);
     if (!provider) return skip('configuration', `provider "${target.provider}" is not configured`);
     if (!model) return skip('configuration', `no model given for ${target.provider} and it has no default model`);
 
@@ -1464,7 +1464,7 @@ function stripUndefined<T extends object>(value: OptionalFields<T> | undefined):
 /** Positive number (Infinity allowed: no limit). */
 function positive(name: string, v: number | undefined, allowUndefined = false): void {
   if (v === undefined && allowUndefined) return;
-  if (typeof v !== 'number' || !(v > 0)) throw configError(`${name} must be a positive number`);
+  if (typeof v !== 'number' || !(v > 0)) throw configError(`${name} must be a positive number (Infinity for no limit), got ${show(v)}`);
 }
 
 function validateCallOptions(o: DecideOptions, via: 'decide()' | 'ask()' = 'decide()'): void {
@@ -1486,20 +1486,20 @@ function validateCallOptions(o: DecideOptions, via: 'decide()' | 'ask()' = 'deci
 }
 
 function validateRetry(r: RetryPolicy): void {
-  if (!Number.isInteger(r.maxRetries) || r.maxRetries < 0) throw configError('retry.maxRetries must be a non-negative integer');
+  if (!Number.isInteger(r.maxRetries) || r.maxRetries < 0) throw configError(`retry.maxRetries must be a non-negative integer, got ${show(r.maxRetries)}`);
   for (const key of ['initialDelayMs', 'maxDelayMs', 'maxRetryAfterMs'] as const) {
-    if (typeof r[key] !== 'number' || Number.isNaN(r[key]) || r[key] < 0) throw configError(`retry.${key} must be a non-negative number`);
+    if (typeof r[key] !== 'number' || Number.isNaN(r[key]) || r[key] < 0) throw configError(`retry.${key} must be a non-negative number, got ${show(r[key])}`);
   }
-  if (!(r.multiplier >= 1)) throw configError('retry.multiplier must be >= 1');
-  if (!['full', 'equal', 'none'].includes(r.jitter)) throw configError(`retry.jitter must be 'full', 'equal' or 'none', got ${JSON.stringify(r.jitter)}`);
+  if (!(r.multiplier >= 1)) throw configError(`retry.multiplier must be a number >= 1, got ${show(r.multiplier)}`);
+  if (!['full', 'equal', 'none'].includes(r.jitter)) throw configError(`retry.jitter must be 'full', 'equal' or 'none', got ${show(r.jitter)}`);
 }
 
 function validateHedge(h: HedgePolicy): void {
   if (!(typeof h.afterMs === 'number' && h.afterMs >= 0 && Number.isFinite(h.afterMs))) {
-    throw configError('hedge.afterMs must be a non-negative finite number');
+    throw configError(`hedge.afterMs must be a non-negative finite number, got ${show(h.afterMs)}`);
   }
   if (h.maxParallel !== undefined && !(Number.isInteger(h.maxParallel) && h.maxParallel >= 1)) {
-    throw configError('hedge.maxParallel must be a positive integer');
+    throw configError(`hedge.maxParallel must be a positive integer, got ${show(h.maxParallel)}`);
   }
 }
 
@@ -1516,8 +1516,8 @@ function validateSettings(s: DecisionClientSettings): void {
   validateRetry(s.retry);
   const cb = s.circuitBreaker;
   if (typeof cb.enabled !== 'boolean') throw configError(`circuitBreaker.enabled must be true or false, got ${show(cb.enabled)}`);
-  if (typeof cb.failureThreshold !== 'number' || !(cb.failureThreshold >= 1)) throw configError('circuitBreaker.failureThreshold must be a number >= 1');
-  if (typeof cb.cooldownMs !== 'number' || !(cb.cooldownMs >= 0)) throw configError('circuitBreaker.cooldownMs must be a non-negative number');
+  if (typeof cb.failureThreshold !== 'number' || !(cb.failureThreshold >= 1)) throw configError(`circuitBreaker.failureThreshold must be a number >= 1, got ${show(cb.failureThreshold)}`);
+  if (typeof cb.cooldownMs !== 'number' || !(cb.cooldownMs >= 0)) throw configError(`circuitBreaker.cooldownMs must be a non-negative number, got ${show(cb.cooldownMs)}`);
   if (s.hedge !== undefined) validateHedge(s.hedge);
   if (typeof s.escalate === 'object') validateEscalate(s.escalate);
 }
@@ -1607,6 +1607,7 @@ const ERROR_CODES = Object.keys({
   invalid_response: 0,
   content_blocked: 0,
   circuit_open: 0,
+  disabled: 0,
   configuration: 0,
   all_targets_failed: 0,
 } satisfies Record<DecisionErrorCode, 0>);

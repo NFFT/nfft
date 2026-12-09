@@ -38,6 +38,8 @@ export type DecisionErrorCode =
   | 'content_blocked'
   /** The target's circuit breaker is open; it was skipped without a call. */
   | 'circuit_open'
+  /** The target (or its provider) was switched off with `disable()`; it was skipped without a call. */
+  | 'disabled'
   /** The library was configured incorrectly. */
   | 'configuration'
   /** Every target in the route failed; see `attempts`. */

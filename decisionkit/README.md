@@ -448,6 +448,7 @@ Every failure is a `DecisionError` with a stable `code`:
 | `content_blocked` | Safety block or refusal | no |
 | `unsupported` | Target cannot serve this input | (skipped) |
 | `circuit_open` | Target temporarily disabled by its breaker | (skipped) |
+| `disabled` | Target or provider switched off with `disable()` | (skipped) |
 | `aborted` | Your `AbortSignal` fired (or a hedge loser was cancelled) | never falls back |
 | `configuration` | Bad client config or option, including an unknown option key (`baseURL`: "did you mean `baseUrl`?") | — |
 | `all_targets_failed` | Route exhausted (`AllTargetsFailedError`) | — |
@@ -521,8 +522,10 @@ await decisions.decide(request, { requestId: ticket.id, metadata: { tenant, trac
 Hook exceptions and async hook rejections never break a request (nor the
 process); pass `onHookError: (error, hook) => …` in the config to see them. Event payloads: `target`/`from`/`to` are
 `{ label, provider, model }` objects (in `result.attempts` the `target` is the
-label string); `onTargetSkipped`'s `reason` is a `DecisionError` (`configuration`
-for a disabled target, `unsupported` for limits, `circuit_open`);
+label string); `onTargetSkipped`'s `reason` is a `DecisionError` (`disabled`,
+`unsupported` for limits, `circuit_open`, or `configuration` for a target
+without a model); skipped targets appear in `attempts` with `attempt: 0` and
+`skipped: true`;
 `onEscalate`'s `to` is absent when no target is left to ask.
 
 ---

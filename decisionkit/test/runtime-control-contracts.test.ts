@@ -156,7 +156,7 @@ describe('what results, status and hooks report', () => {
     const result = await client.decide(ask);
     const skipped = result.attempts.find((x) => x.skipped);
     expect(skipped?.error).toBeInstanceOf(DecisionError);
-    expect(skipped?.error).toMatchObject({ code: 'configuration', provider: 'a', model: 'a-1' });
+    expect(skipped?.error).toMatchObject({ code: 'disabled', provider: 'a', model: 'a-1' });
   });
 
   it('attempt records of an unchunked request carry no chunk index', async () => {

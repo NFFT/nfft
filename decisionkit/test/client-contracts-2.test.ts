@@ -87,7 +87,7 @@ describe('skipped targets', () => {
     expect(fallbacks).toEqual([]);
     expect(skipped).toHaveLength(1);
     expect(skipped[0]!.target).toStrictEqual({ label: 'a/a-1', provider: 'a', model: 'a-1' });
-    expect(skipped[0]!.reason).toMatchObject({ code: 'configuration', message: 'target a/a-1 is disabled', retryable: false });
+    expect(skipped[0]!.reason).toMatchObject({ code: 'disabled', message: 'target a/a-1 is disabled', retryable: false });
     expect(result.attempts[0]).toMatchObject({ target: 'a/a-1', provider: 'a', model: 'a-1', attempt: 0, durationMs: 0, skipped: true });
   });
 
@@ -573,9 +573,9 @@ describe('configuration errors', () => {
   });
 
   it('circuitBreaker.cooldownMs must be a non-negative number; 0 is allowed', () => {
-    for (const cooldownMs of [-1, '30000']) {
+    for (const [cooldownMs, shown] of [[-1, '-1'], ['30000', '"30000"']] as const) {
       expect(thrown(() => build({ providers: { a: createMockProvider() }, circuitBreaker: { cooldownMs } })).message).toBe(
-        'circuitBreaker.cooldownMs must be a non-negative number',
+        `circuitBreaker.cooldownMs must be a non-negative number, got ${shown}`,
       );
     }
     expect(() => build({ providers: { a: createMockProvider() }, circuitBreaker: { cooldownMs: 0 } })).not.toThrow();
@@ -594,7 +594,7 @@ describe('configuration errors', () => {
 
   it('fallbackOn with an unknown code lists the valid codes; a non-string code is reported, not a TypeError', () => {
     const codes =
-      'authentication, permission, invalid_request, not_found, rate_limited, quota_exceeded, overloaded, server, timeout, network, aborted, unsupported, invalid_response, content_blocked, circuit_open, configuration, all_targets_failed';
+      'authentication, permission, invalid_request, not_found, rate_limited, quota_exceeded, overloaded, server, timeout, network, aborted, unsupported, invalid_response, content_blocked, circuit_open, disabled, configuration, all_targets_failed';
     expect(thrown(() => build({ providers: { a: createMockProvider() }, fallbackOn: ['xyzzy'] })).message).toBe(
       `config.fallbackOn: unknown error code "xyzzy"; codes: ${codes}`,
     );

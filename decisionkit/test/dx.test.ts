@@ -222,7 +222,7 @@ describe('AllTargetsFailedError points at the real failure', () => {
     const error = (await client.decide(request).catch((e: unknown) => e)) as import('../src/index.js').AllTargetsFailedError;
 
     expect(error.code).toBe('all_targets_failed');
-    expect(error.attempts.map((x) => x.error?.code)).toEqual(['content_blocked', 'configuration']);
+    expect(error.attempts.map((x) => x.error?.code)).toEqual(['content_blocked', 'disabled']);
     expect(error.lastError?.code).toBe('content_blocked');
     expect(error.cause).toBe(error.lastError);
     expect(error.hasCode('content_blocked')).toBe(true);
