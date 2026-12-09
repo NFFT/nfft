@@ -386,6 +386,8 @@ export class DecisionClient<Refusals extends boolean = false> {
 
   /** Adds or replaces a named route. */
   defineRoute(name: string, route: RouteSpec): this {
+    // A number would be stored under a key that useRoute('5') never finds.
+    if (typeof name !== 'string' || name.trim() === '') throw configError(`route name must be a non-empty string, got ${show(name)}`);
     this.routes.set(name, this.checkRoute(parseRoute(route)));
     return this;
   }
@@ -683,8 +685,8 @@ export class DecisionClient<Refusals extends boolean = false> {
   }
 
   private installProvider(name: string, provider: ProviderConfig | DecisionProvider): void {
-    if (!name || name.includes('/') || name.trim() !== name) {
-      throw configError(`invalid provider name "${name}" (must be non-empty, without "/" or surrounding spaces)`);
+    if (typeof name !== 'string' || !name || name.includes('/') || name.trim() !== name) {
+      throw configError(`invalid provider name ${show(name)} (must be a non-empty string, without "/" or surrounding spaces)`);
     }
     const instance = isDecisionProvider(provider) ? provider : createProvider(name, provider);
     this.providers.set(name, instance);

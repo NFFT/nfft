@@ -462,3 +462,16 @@ describe('question, input and call fields of the wrong kind', () => {
     await expect(call({ requestId: 'r1', metadata: { tenant: 'acme' } })).resolves.toMatchObject({ requestId: 'r1' });
   });
 });
+
+describe('runtime control names of the wrong kind', () => {
+  it('addProvider and defineRoute reject a name that is not a non-empty string', () => {
+    const client = build({ providers: providers() });
+    expect(thrown(() => client.addProvider(5 as never, { type: 'jev' })).message).toBe(
+      'invalid provider name 5 (must be a non-empty string, without "/" or surrounding spaces)',
+    );
+    // A numeric route name would be stored where useRoute('5') never finds it.
+    expect(thrown(() => client.defineRoute(5 as never, ['a'])).message).toBe('route name must be a non-empty string, got 5');
+    expect(thrown(() => client.defineRoute(' ', ['a'])).message).toBe('route name must be a non-empty string, got " "');
+    expect(() => client.defineRoute('night', ['a']).useRoute('night')).not.toThrow();
+  });
+});
