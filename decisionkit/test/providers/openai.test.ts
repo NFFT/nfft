@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DecisionError } from '../../src/core/errors.js';
 import type { FetchLike } from '../../src/core/http.js';
+import { createDecisionClient } from '../../src/client.js';
 import { createOpenAIProvider } from '../../src/providers/openai.js';
 import type { PreparedRequest, ProviderCallContext } from '../../src/providers/types.js';
 import { fakeFetch } from '../helpers/fetch.js';
@@ -320,6 +321,65 @@ describe('createOpenAIProvider', () => {
       expect(res.answers['refund']).toMatchObject({ type: 'boolean' });
       expect((res.answers['refund'] as { probability: number }).probability).toBeCloseTo(0.2);
       expect(res.answers['urgency']).toMatchObject({ probabilities: [0.1, 0.2, 0.7] });
+      // The server's `score: 2` is on its 1-based scale; it must not be taken
+      // as index 2. The adapter drops it and the expectation is computed.
+      expect((res.answers['urgency'] as { score?: number }).score).toBeUndefined();
+    });
+
+    it('a 1-based server confident in its top level yields a valid answer, not an out-of-range score', async () => {
+      const fetch = fakeFetch({
+        json: {
+          model: MODEL,
+          answers: [
+            {
+              type: 'score',
+              name: null,
+              score: 3,
+              confidence: 1,
+              probabilities: [
+                { value: 1, label: 'low', probability: 0 },
+                { value: 2, label: 'medium', probability: 0 },
+                { value: 3, label: 'high', probability: 1 },
+              ],
+            },
+          ],
+          usage: {},
+        },
+      });
+      const client = createDecisionClient({
+        providers: { oa: createOpenAIProvider('oa', { apiKey: 'k' }) },
+        fetch,
+        route: [{ provider: 'oa', model: MODEL }],
+      });
+      const d = await client.ask('x', request.questions[3]![1]);
+      expect(d).toMatchObject({ type: 'score', score: 2, level: 2, label: 'high' });
+    });
+
+    it('a 0-based server keeps its own score', async () => {
+      const fetch = fakeFetch({
+        json: {
+          model: MODEL,
+          answers: [
+            { type: 'predicate', name: null, probability: 0.9 },
+            { type: 'refusal', name: null },
+            { type: 'refusal', name: null },
+            {
+              type: 'score',
+              name: null,
+              score: 1.25,
+              probabilities: [
+                { value: 0, label: 'low', probability: 0.25 },
+                { value: 1, label: 'medium', probability: 0.25 },
+                { value: 2, label: 'high', probability: 0.5 },
+              ],
+            },
+            { type: 'refusal', name: null },
+          ],
+          usage: {},
+        },
+      });
+      const res = await createOpenAIProvider('oa', { apiKey: 'k' }).decide(request, ctxFor(fetch));
+      expect(res.answers['urgency']).toMatchObject({ score: 1.25 });
     });
 
     it('falls back to matching by name when the answer count differs', async () => {

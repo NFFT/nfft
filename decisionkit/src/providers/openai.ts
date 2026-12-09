@@ -420,6 +420,10 @@ function decodeScore(
 ): ProviderAnswer {
   const probabilities: number[] = new Array<number>(levels.length).fill(0);
   const seen = new Set<number>();
+  // Whether every entry sits at the index its `value` names. A server that
+  // numbers levels differently (1-based) is re-indexed by label, and then its
+  // own `score` is on that other scale: drop it and let finalize compute one.
+  let valuesAreIndices = true;
   for (const entry of probabilityEntries(raw, fail)) {
     const value = entry['value'];
     const label = typeof entry['label'] === 'string' ? entry['label'] : undefined;
@@ -435,11 +439,12 @@ function decodeScore(
     if (index === undefined) throw fail(`score entry matches no level (value ${String(value)}, label ${String(label)})`);
     if (seen.has(index)) throw fail(`duplicate probability for level ${index}`);
     seen.add(index);
+    if (value !== index) valuesAreIndices = false;
     probabilities[index] = entry.probability;
   }
   const answer: ProviderAnswer = { type: 'score', probabilities };
   const score = finiteNumber(raw['score']);
-  if (score !== undefined) answer.score = score;
+  if (score !== undefined && valuesAreIndices) answer.score = score;
   return withConfidence(answer, raw);
 }
 
