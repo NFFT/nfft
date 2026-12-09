@@ -1069,10 +1069,10 @@ export class DecisionClient<Refusals extends boolean = false> {
       this.notify(run.call, 'onAttempt', { requestId: run.requestId, target, attempt, targetIndex: run.index });
 
       const attemptAbort = new AbortController();
-      const cancelTimer = this.clock.setTimer(
-        () => attemptAbort.abort(makeTimeoutError(`attempt timed out after ${run.attemptTimeoutMs} ms`)),
-        run.attemptTimeoutMs,
-      );
+      // No timer for an unlimited attempt (Infinity): a custom clock need not handle it.
+      const cancelTimer = Number.isFinite(run.attemptTimeoutMs)
+        ? this.clock.setTimer(() => attemptAbort.abort(makeTimeoutError(`attempt timed out after ${run.attemptTimeoutMs} ms`)), run.attemptTimeoutMs)
+        : () => {};
       const attemptSignal = anySignal([signal, attemptAbort.signal]);
       const started = this.clock.now();
       const record: AttemptRecord = {
