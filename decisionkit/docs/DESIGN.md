@@ -73,7 +73,8 @@ timer. Rules that keep the two modes consistent:
 Codes, not classes, carry meaning (`src/core/errors.ts`). `retryable` decides
 same-target retries; `fallbackOn` decides moving on; `countsAgainstCircuit`
 decides breaker accounting. Deterministic problems (schema mismatch, invalid
-request, configuration) are never retried on the same target.
+request, configuration) are never retried on the same target; a response that
+lacks answers (or the answers object) is, since that is usually transient.
 
 ## Configuration philosophy
 
@@ -84,8 +85,8 @@ validation, limits), and only then on the wire. `undefined` never switches
 anything off (options are often read from env vars that may be unset): in the
 config and per call it means the default, in `configure()` "unchanged". "None"
 is spelled explicitly: `Infinity` for time budgets, `false` for `escalate` /
-`hedge`, `[]` for fallbacks. `null` is rejected in the client config, `configure()` and
-call options rather than guessed at: it reads as "none" to some and "unset" to
+`hedge`, `[]` for fallbacks. `null` is rejected for every known option (client config, `configure()`,
+call options, provider options, route targets, questions) rather than guessed at: it reads as "none" to some and "unset" to
 others. The types say the same: every optional field of
 a config, policy, provider config or call option also accepts `undefined`,
 so configs built from optional env values compile under
@@ -116,7 +117,9 @@ thrown errors, so a failing metrics sink can never take the process down.
 Provider names in routes are deliberately not checked at compile time: the
 type cannot tell a literal typo from a `string[]` read from config, and the
 construction-time check already names the known providers. Runtime reconfiguration
-replaces state atomically; in-flight calls keep the route they started with.
+replaces state atomically; in-flight calls keep the route and policies they
+started with, while provider changes (disable, enable, update, remove) apply to
+the targets they have not reached yet.
 
 ## Testing strategy
 

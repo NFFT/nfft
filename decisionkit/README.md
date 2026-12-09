@@ -90,7 +90,7 @@ The types use `fetch`/`AbortSignal`/`Response`, so your tsconfig needs
 `"lib": [..., "DOM"]` or `"types": ["node"]` (also for the built `.d.ts`
 unless `skipLibCheck` is on). Two entry points: `decisionkit` and
 `decisionkit/testing` (mock provider). The package is ESM; a CommonJS project
-can use it on Node ≥ 22 (`require(esm)`) with `"module": "nodenext"`.
+can use it on Node 20.19+ or 22.12+ (`require(esm)`) with `"module": "nodenext"`.
 
 When you re-pack an updated copy without changing `version`, install the
 tarball again explicitly (`npm install ../decisionkit/decisionkit-0.1.0.tgz`):
@@ -190,9 +190,11 @@ const providers = { local: { type: 'ollama', defaultModel: 'nimble' } } satisfie
 
 Configs read from JSON or env are checked at runtime as well: an option the
 provider type does not have (`baseURL`, `apikey`, OpenAI's `compat` on a
-System One preset) throws a `configuration` error that names the right
-spelling. The same holds for the client config, `configure()`, per-call
-options, route targets and hook names.
+System One preset) throws a `configuration` error that lists the valid
+options, with a "did you mean" hint for near misses. The same holds for the
+client config, `configure()`, per-call options, route targets and hook names.
+`null` is rejected too (leave an option out, or `undefined`, for its
+default), so `apiKey: null` from a config file cannot be sent as a key.
 
 | `type` | Service | Default endpoint | Default model | Key (env) |
 |---|---|---|---|---|
@@ -231,10 +233,18 @@ questions, omits OpenAI-only fields and does not read `OPENAI_API_KEY`).
 
 Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
 `headers`, `limits` (override detected limits, e.g. a local model that accepts
-255 options). `baseUrl` is the server root (`http://gpu-box:11434`); the
-endpoint path is appended, and segments the URL already ends with are not
-repeated, so the full endpoint from the table above, or a URL ending in `/v1`,
-works too. Protocol-specific options:
+255 options). What `baseUrl` points at depends on the protocol:
+
+- System One (`jev`, the local presets, `systemone`): the server root
+  (`http://gpu-box:11434`); `/v1/systemone` is appended.
+- `openai`: the API root *including* `/v1` (`http://localhost:8000/v1`);
+  `/decisions` is appended.
+- `gemini`: the server root; `/v1beta/decisions` is appended, or only
+  `/decisions` when `baseUrl` already ends in a version (`…/v1beta`).
+
+Segments the URL already ends with are not repeated, so the full endpoint from
+the table above works too. An explicit `path` option is appended verbatim.
+Protocol-specific options:
 
 ```ts sketch
 { type: 'openai', organization, project, safetyIdentifier, promptCacheKey,
@@ -323,11 +333,6 @@ A provider that ignores its abort signal cannot stall a call: every attempt is
 raced against its timeout. A timeout raised by your own `fetch` (for example
 `AbortSignal.timeout()`) counts as a retryable `timeout`, not as a caller abort.
 
-**Circuit breaker.** After `failureThreshold` consecutive infrastructure
-failures (5xx, timeouts, network, rate limits, bad credentials) a target is
-skipped for `cooldownMs`; then one probe request is let through. Invalid
-requests never trip it.
-
 **Hedged requests (tail latency).** With `hedge: { afterMs, maxParallel? }`,
 when the running target has not answered after `afterMs` the next target is
 started *in parallel*; the first good answer wins and the others are cancelled
@@ -379,7 +384,9 @@ cannot be changed with `configure()`.
 
 ## Changing configuration at runtime
 
-All routing state is live; calls already in flight keep the route they started with.
+All routing state is live. A call already in flight keeps the route and
+policies it started with; disabling, enabling, updating or removing a provider
+still affects the targets it has not reached yet.
 
 ```ts
 decisions.setPrimary('jev/jev-1.14.0');          // move/insert at the front (keeps its per-target settings)
@@ -614,7 +621,8 @@ These were compiled from the providers' official SDKs and OpenAPI schemas
 - **Probabilities are required.** A choice or score answer that arrives
   without a distribution fails as `invalid_response` (and falls back) rather
   than being read as 100% certain. Malformed answers are not retried on the
-  same target; empty or unparseable bodies are.
+  same target; empty or unparseable bodies, and responses missing answers,
+  are.
 - **Inline media** needs a `mimeType` unless it is a data URL or a PNG, JPEG,
   GIF or WebP image (detected from its bytes).
 - **Question ids** are mapped to wire-safe ids where needed (Gemini allows only
