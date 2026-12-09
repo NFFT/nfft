@@ -242,8 +242,10 @@ questions, omits OpenAI-only fields, does not read `OPENAI_API_KEY` and has
 no default model: name the served model in `defaultModel` or the route).
 
 Common options (all optional): `baseUrl`, `apiKey`, `defaultModel`,
-`headers`, `limits` (override detected limits, e.g. a local model that accepts
-255 options). What `baseUrl` points at depends on the protocol:
+`headers` (a header whose value is `undefined`, say an unset env var, is left
+out), `limits` (override detected limits, e.g. a local model that accepts
+255 options; `maxQuestions: Infinity` for no limit). What `baseUrl` points at
+depends on the protocol:
 
 - System One (`jev`, the local presets, `systemone`): the server root
   (`http://gpu-box:11434`); `/v1/systemone` is appended (`/v1/decisions` for

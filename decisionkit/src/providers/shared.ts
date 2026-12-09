@@ -1,9 +1,9 @@
 import { DecisionError } from '../core/errors.js';
 import type { HttpResponse } from '../core/http.js';
 import { firstHeader, httpError, lowercaseHeaders, parseDurationMs, retryAfterFromHeaders } from '../core/http.js';
-import type { MediaPart } from '../types.js';
+import type { MediaPart, Modality } from '../types.js';
 import type { BaseProviderOptions, KeySource, ProviderLimits } from './types.js';
-import { checkOptionKeys, keysOf, type OptionalFields } from '../core/options.js';
+import { checkOptionKeys, keysOf, show, type OptionalFields } from '../core/options.js';
 
 // ---------------------------------------------------------------------------
 // Environment & credentials
@@ -78,7 +78,7 @@ export interface AuthHeaderSpec {
 export async function buildHeaders(
   ctx: { provider: string; model: string },
   base: Readonly<Record<string, string>>,
-  caller: Readonly<Record<string, string>> | undefined,
+  caller: Readonly<Record<string, string | undefined>> | undefined,
   auth: AuthHeaderSpec,
 ): Promise<Record<string, string>> {
   const callerHeaders = lowercaseHeaders(caller);
@@ -448,6 +448,46 @@ export function checkProviderOptions(where: string, options: object, protocolKey
     });
   }
   checkOptionKeys(`${where}: limits`, (options as { limits?: unknown }).limits, LIMIT_KEYS);
+  checkOptionValues(where, options as Record<string, unknown>);
+}
+
+const MODALITIES: readonly Modality[] = ['text', 'json', 'image', 'audio', 'video', 'document'];
+const COUNT_LIMITS = ['maxQuestions', 'minChoiceOptions', 'maxChoiceOptions', 'minScoreLevels', 'maxScoreLevels'] as const;
+
+/**
+ * Values of the wrong kind would otherwise half-work through coercion (a
+ * `modalities: 'text'` string passes `includes`, `maxQuestions: '5'` compares
+ * as a number) or fail only at the first request.
+ */
+function checkOptionValues(where: string, o: Record<string, unknown>): void {
+  const bad = (what: string, value: unknown) =>
+    new DecisionError({ code: 'configuration', message: `${where}: ${what}, got ${show(value)}` });
+  const stringList = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  if (o['apiKey'] !== undefined && typeof o['apiKey'] !== 'string' && typeof o['apiKey'] !== 'function') {
+    throw bad('apiKey must be a string or a function returning one', o['apiKey']);
+  }
+  if (o['defaultModel'] !== undefined && typeof o['defaultModel'] !== 'string') throw bad('defaultModel must be a string', o['defaultModel']);
+  const headers = o['headers'];
+  if (headers !== undefined && !(isRecord(headers) && Object.values(headers).every((v) => typeof v === 'string' || v === undefined))) {
+    throw bad('headers must be an object of string values, e.g. { "x-tenant": "7" }', headers);
+  }
+  if (o['envKeys'] !== undefined && !stringList(o['envKeys'])) throw bad("envKeys must be a list of variable names, e.g. ['MY_KEY']", o['envKeys']);
+  const limits = o['limits'];
+  if (!isRecord(limits)) return;
+  for (const key of COUNT_LIMITS) {
+    const v = limits[key];
+    if (v !== undefined && !(v === Infinity || (typeof v === 'number' && Number.isInteger(v) && v >= 0))) {
+      throw bad(`limits.${key} must be a non-negative integer (or Infinity)`, v);
+    }
+  }
+  const modalities = limits['modalities'];
+  if (modalities !== undefined && !(stringList(modalities) && (modalities as string[]).every((m) => (MODALITIES as string[]).includes(m)))) {
+    throw bad(`limits.modalities must be a list of ${MODALITIES.map((m) => `'${m}'`).join(', ')}`, modalities);
+  }
+  if (limits['mediaUrls'] !== undefined && typeof limits['mediaUrls'] !== 'boolean') throw bad('limits.mediaUrls must be true or false', limits['mediaUrls']);
+  if (limits['imageMimeTypes'] !== undefined && !stringList(limits['imageMimeTypes'])) {
+    throw bad("limits.imageMimeTypes must be a list of MIME types, e.g. ['image/png']", limits['imageMimeTypes']);
+  }
 }
 
 function parses(url: string): boolean {

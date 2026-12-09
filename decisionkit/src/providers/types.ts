@@ -121,8 +121,8 @@ export interface BaseProviderOptions {
   apiKey?: KeySource | undefined;
   /** Model used when a route target omits the model. */
   defaultModel?: string | undefined;
-  /** Extra headers sent with every request. */
-  headers?: Record<string, string> | undefined;
+  /** Extra headers sent with every request; one whose value is `undefined` is left out. */
+  headers?: Record<string, string | undefined> | undefined;
   /** Override detected limits (e.g. a local model that only supports 26 options). */
   limits?: OptionalFields<ProviderLimits> | undefined;
 }

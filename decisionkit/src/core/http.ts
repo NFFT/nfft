@@ -92,9 +92,10 @@ export function serializeJson(value: unknown, ctx: { provider: string; model: st
 }
 
 /** Copies headers with lower-cased names (a later spelling of the same name wins). */
-export function lowercaseHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
+export function lowercaseHeaders(headers: Readonly<Record<string, string | undefined>> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(headers ?? {})) out[name.toLowerCase()] = value;
+  // An undefined value (an unset env var) leaves the header out rather than sending "undefined".
+  for (const [name, value] of Object.entries(headers ?? {})) if (value !== undefined) out[name.toLowerCase()] = value;
   return out;
 }
 

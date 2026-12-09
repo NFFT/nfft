@@ -1747,6 +1747,12 @@ function checkShapes(
   if (o.escalate !== undefined && o.escalate !== false && typeof o.escalate !== 'function' && !isPlainObject(o.escalate)) {
     throw configError(`${where}.escalate must be { minConfidence }, a function or false, got ${show(o.escalate)}`);
   }
+  // Before the policy is copied: a string would be spread into letters, and
+  // the ids would then never match, so escalation would be silently off.
+  const ids = isPlainObject(o.escalate) ? (o.escalate as { questions?: unknown }).questions : undefined;
+  if (ids !== undefined && (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string'))) {
+    throw configError(`${where}.escalate.questions must be a list of question ids, e.g. ['damaged'], got ${show(ids)}`);
+  }
   if (o.hedge !== undefined && o.hedge !== false && !isPlainObject(o.hedge)) {
     throw configError(`${where}.hedge must be { afterMs } or false, got ${show(o.hedge)}`);
   }

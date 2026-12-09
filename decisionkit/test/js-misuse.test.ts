@@ -47,6 +47,9 @@ describe('policy values of the wrong kind', () => {
     [{ escalate: { minConfidence: '0.8' } }, /escalate\.minConfidence must be a number within \[0, 1\], got "0\.8"/],
     [{ circuitBreaker: { failureThreshold: '5' } }, /circuitBreaker\.failureThreshold must be a number >= 1/],
     [{ circuitBreaker: { enabled: 'no' } }, /circuitBreaker\.enabled must be true or false, got "no"/],
+    // A string would be spread into letters that never match: escalation silently off.
+    [{ escalate: { minConfidence: 0.8, questions: 'damaged' } }, /config\.escalate\.questions must be a list of question ids, e\.g\. \['damaged'\], got "damaged"/],
+    [{ escalate: { minConfidence: 0.8, questions: ['a', 1] } }, /config\.escalate\.questions must be a list of question ids/],
   ])('%j is a configuration error naming the fix', (extra, message) => {
     const error = thrown(() => build({ providers: providers(), ...extra }));
     expect(error.code).toBe('configuration');
@@ -60,6 +63,12 @@ describe('policy values of the wrong kind', () => {
     await expect(client.decide(ask, { retry: false } as never)).rejects.toThrow(/decide\(\) options\.retry must be an object/);
     await expect(client.decide(ask, { allowRefusals: 'true' } as never)).rejects.toThrow(/decide\(\) options\.allowRefusals must be true or false/);
     expect(() => client.setRoute([{ provider: 'a', retry: 2 }] as never)).toThrow(/target "a\/mock-model"\.retry must be an object/);
+    expect(() => client.configure({ escalate: { minConfidence: 0.5, questions: 'spam' } } as never)).toThrow(
+      /configure\(\)\.escalate\.questions must be a list/,
+    );
+    await expect(client.decide(ask, { escalate: { minConfidence: 0.5, questions: 'spam' } } as never)).rejects.toThrow(
+      /decide\(\) options\.escalate\.questions must be a list/,
+    );
   });
 
   it('the documented "off" spellings and valid values still pass', () => {
@@ -141,6 +150,40 @@ describe('provider options', () => {
     expect(thrown(() => build({ providers: { l: { type: 'ollama', model: 'nimble' } } })).message).toMatch(
       /provider "l" \(ollama\): unknown option "model" \(the provider option is `defaultModel`; a route can also name one: 'provider\/model'\)/,
     );
+  });
+
+  // Each would otherwise half-work through coercion or fail at the first request.
+  it.each([
+    [{ type: 'jev', limits: { modalities: 'text' } }, /provider "p" \(jev\): limits\.modalities must be a list of 'text', 'json', 'image', 'audio', 'video', 'document', got "text"/],
+    [{ type: 'jev', limits: { modalities: ['text', 'pdf'] } }, /limits\.modalities must be a list of/],
+    [{ type: 'jev', limits: { maxQuestions: '5' } }, /limits\.maxQuestions must be a non-negative integer \(or Infinity\), got "5"/],
+    [{ type: 'jev', limits: { maxChoiceOptions: 2.5 } }, /limits\.maxChoiceOptions must be a non-negative integer/],
+    [{ type: 'jev', limits: { mediaUrls: 'yes' } }, /limits\.mediaUrls must be true or false, got "yes"/],
+    [{ type: 'jev', limits: { imageMimeTypes: 'image/png' } }, /limits\.imageMimeTypes must be a list of MIME types/],
+    [{ type: 'openai', headers: 'x-tenant: 7' }, /provider "p" \(openai\): headers must be an object of string values/],
+    [{ type: 'gemini', headers: { 'x-tenant': 7 } }, /headers must be an object of string values/],
+    [{ type: 'systemone', baseUrl: 'http://box', envKeys: 'MY_KEY' }, /envKeys must be a list of variable names, e\.g\. \['MY_KEY'\], got "MY_KEY"/],
+    [{ type: 'jev', apiKey: 42 }, /apiKey must be a string or a function returning one, got 42/],
+    [{ type: 'jev', defaultModel: 1.14 }, /defaultModel must be a string, got 1\.14/],
+  ])('%j is a configuration error', (config, message) => {
+    const error = thrown(() => build({ providers: { p: config }, route: ['p/m'] }));
+    expect(error.code).toBe('configuration');
+    expect(error.message).toMatch(message);
+  });
+
+  it('accepts Infinity as a limit and leaves out headers whose value is undefined', async () => {
+    let seen: Headers | undefined;
+    const client = createDecisionClient({
+      providers: { p: { type: 'jev', apiKey: 'k', limits: { maxQuestions: Infinity }, headers: { 'x-tenant': undefined, authorization: undefined } } },
+      fetch: async (_url, init) => {
+        seen = new Headers(init?.headers);
+        return new Response(JSON.stringify({ answers: { spam: { type: 'noul', noul: 0.9 } } }), { headers: { 'content-type': 'application/json' } });
+      },
+    });
+    await client.decide(ask);
+    expect(seen?.has('x-tenant')).toBe(false);
+    // An undefined Authorization does not replace the configured key.
+    expect(seen?.get('authorization')).toBe('Bearer k');
   });
 });
 
