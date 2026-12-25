@@ -287,7 +287,7 @@ jobs:
 
     - name: CMake — Publish Test Report (serial)
       if: ${{ always() && hashFiles('build-cmake/tests/junit.xml') != '' }}
-      uses: ctrf-io/github-test-reporter@7974087018bf4857cf5a9d78723e152038c3fa31 # v1
+      uses: ctrf-io/github-test-reporter@c2e2997afb89a9a515d83121ce7499e272630446 # v1
       with:
         report-path: './build-cmake/tests/junit.xml'
         integrations-config: |
@@ -351,7 +351,7 @@ jobs:
         done
 
     - name: Publish Test Report
-      uses: ctrf-io/github-test-reporter@7974087018bf4857cf5a9d78723e152038c3fa31 # v1
+      uses: ctrf-io/github-test-reporter@c2e2997afb89a9a515d83121ce7499e272630446 # v1
       with:
         report-path: './tests/junit.xml'
         integrations-config: |
@@ -373,7 +373,7 @@ jobs:
 
     - name: Publish Test Report (threads)
       if: ${{ always() && hashFiles('tests/junit_threads.xml') != '' }}
-      uses: ctrf-io/github-test-reporter@7974087018bf4857cf5a9d78723e152038c3fa31 # v1
+      uses: ctrf-io/github-test-reporter@c2e2997afb89a9a515d83121ce7499e272630446 # v1
       with:
         report-path: './tests/junit_threads.xml'
         integrations-config: |
