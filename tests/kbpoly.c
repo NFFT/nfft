@@ -97,19 +97,20 @@ void X(check_kaiser_bessel_poly)(void)
       Y(kb_poly_fit)(coef, b, lt, pki, reach, m, deg);
 
       /* Offsets off the interpolation nodes, where the residual is zero by
-       * construction. Runs start in [m, m + 1], anchored at the grid point
-       * below the node; points reach |nx| = m + 2, the PRE_LIN_PSI table. */
+       * construction. Runs take the offset from the grid point below
+       * the node; points reach |nx| = m + 2, the PRE_LIN_PSI table. */
       for (i = 0; i <= 512; i++)
       {
-        const R nx0 = (R)m + (R)i / K(512.0);
+        const R r = (R)i / K(512.0);
         const R nx = (R)(m + 2) * ((R)i / K(256.0) - K(1.0));
         R err;
 
-        Y(cell_poly_run)(got, coef, m, deg, nx0);
+        Y(cell_poly_run)(got, coef, m, deg, r);
 
         for (l = 0; l < w; l++)
         {
-          const R ref = Y(kb_phi)(b, lt, pki, reach, nx0 - (R)l);
+          const R ref = Y(kb_phi)(b, lt, pki, reach,
+              (R)m + r - (R)l);
 
           err = ABS(got[l] - ref) / peak;
 

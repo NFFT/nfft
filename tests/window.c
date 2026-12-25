@@ -579,7 +579,7 @@ void X(check_sincpow_poly_run)(void)
 
       for (f = 0; f < SIZE(fracs); f++)
       {
-        Y(cell_poly_run)(run, tab + 1, m, deg, (R)m + fracs[f]);
+        Y(cell_poly_run)(run, tab + 1, m, deg, fracs[f]);
 
         for (l = 0; l < 2 * m + 2; l++)
           err = FMAX(err, FABS(run[l] - Y(sincpow_phi)(w, (R)m,
@@ -618,7 +618,7 @@ void X(check_bspline_poly_run)(void)
 
     for (f = 0; f < SIZE(fracs); f++)
     {
-      Y(cell_poly_run)(run, tab + 1, m, deg, (R)m + fracs[f]);
+      Y(cell_poly_run)(run, tab + 1, m, deg, fracs[f]);
 
       for (l = 0; l < 2 * m + 2; l++)
         err = FMAX(err, FABS(run[l]
@@ -731,7 +731,7 @@ void X(check_bspline_phi_reference)(void)
 
   printf("B-SPLINE PHI REFERENCE\n----------------------\n");
 
-  Y(cell_poly_run)(run, tab + 1, m, (INT)tab[0], (R)m + K(0.3125));
+  Y(cell_poly_run)(run, tab + 1, m, (INT)tab[0], K(0.3125));
 
   for (l = 0; l < 2 * 10 + 2; l++)
   {
@@ -784,7 +784,6 @@ void X(check_sincpow_phi_reference)(void)
   const INT m = 8;
   const R sigma = K(2.0);
   const R w = (sigma - SINCPOW_A) / ((R)m * sigma);
-  const R nx0 = (R)m + K(0.3125);
   const R peak = SINCPOW_PHI_PEAK_512_8;
   const R b = tight_bound();
   R *tab = Y(sincpow_poly_init)(&w, 1, m);
@@ -793,7 +792,7 @@ void X(check_sincpow_phi_reference)(void)
 
   printf("SINC-POWER PHI REFERENCE\n------------------------\n");
 
-  Y(cell_poly_run)(run, tab + 1, m, (INT)tab[0], nx0);
+  Y(cell_poly_run)(run, tab + 1, m, (INT)tab[0], K(0.3125));
 
   for (l = 0; l < SIZE(sincpow_phi_ref_512_8); l++)
   {
