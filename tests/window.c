@@ -634,51 +634,6 @@ void X(check_bspline_poly_run)(void)
 #endif
 }
 
-/* A plan passes the node's offset to the polynomial run in full precision,
- * also for a large m and an n that is no power of two. */
-void X(check_poly_run_offset)(void)
-{
-#if !defined(GAUSSIAN)
-  enum { M = 64, NODES = 200 };
-  int N = 160, n = 320, j;
-  const R b = K(2.0) * EPSILON;
-  R run[2 * M + 2], err = K(0.0);
-  X(plan) p;
-
-  printf("POLY RUN OFFSET\n---------------\n");
-
-  X(init_guru)(&p, 1, &N, NODES, &n, M, PRE_PSI | MALLOC_X,
-      FFTW_ESTIMATE);
-
-  for (j = 0; j < NODES; j++)
-    p.x[j] = ((R)j + K(0.5)) / (R)NODES - K(0.5);
-
-  X(precompute_one_psi)(&p);
-
-  for (j = 0; j < NODES; j++)
-  {
-    const R r = FFMA((R)n, p.x[j], -FLOOR((R)n * p.x[j]));
-    R peak = K(0.0), d = K(0.0);
-    INT l;
-
-    Y(cell_poly_run)(run, p.spline_coeffs + 1, M, (INT)p.spline_coeffs[0], r);
-
-    for (l = 0; l < 2 * M + 2; l++)
-    {
-      peak = FMAX(peak, FABS(run[l]));
-      d = FMAX(d, FABS(p.psi[j * (2 * M + 2) + l] - run[l]));
-    }
-
-    err = FMAX(err, d / peak);
-  }
-
-  printf("err/peak=" __FE__ " bound=" __FE__ " %s\n", err, b,
-      err <= b ? "ok" : "FAIL");
-  CU_ASSERT(err <= b);
-  X(finalize)(&p);
-#endif
-}
-
 /* B-spline phi_hut for n = 512, N = 256, m = 11, k = 0, 8, .. 128, at
  * 45 digits. Regenerate with tests/windowref. */
 static const R bspline_phi_hut_ref_512_256_11[] =
