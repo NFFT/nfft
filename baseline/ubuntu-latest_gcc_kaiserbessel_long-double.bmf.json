@@ -1365,24 +1365,24 @@
   },
   "nfft/omp/file/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 18.396158652083283
+      "value": 18.4155630325428
     },
     "bound-digits": {
       "value": 17.631421889568422
     },
     "max-error": {
-      "value": 4.016440594856879e-19
+      "value": 3.8409350864879054e-19
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 18.396158652083283
+      "value": 18.4155630325428
     },
     "bound-digits": {
       "value": 17.631421889568422
     },
     "max-error": {
-      "value": 4.016440594856879e-19
+      "value": 3.8409350864879054e-19
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
@@ -1893,13 +1893,13 @@
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 17.965013186099863
+      "value": 17.963808406436353
     },
     "bound-digits": {
       "value": 15.042214432707611
     },
     "max-error": {
-      "value": 1.0838940042050546e-18
+      "value": 1.0869050174075587e-18
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_PSI_m_half": {
@@ -1915,13 +1915,13 @@
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 17.951066027581085
+      "value": 17.948808085641435
     },
     "bound-digits": {
       "value": 15.042214432707611
     },
     "max-error": {
-      "value": 1.119267703646137e-18
+      "value": 1.1251020457587796e-18
     }
   },
   "nfft/omp/online/fast/forward/1d/init": {

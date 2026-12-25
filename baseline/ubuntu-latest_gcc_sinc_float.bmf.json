@@ -133,24 +133,24 @@
   },
   "nfct/serial/file/fast/adjoint/1d/init": {
     "accuracy-digits": {
-      "value": 6.173677834332758
+      "value": 6.298616570941058
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 6.703817234665621e-07
+      "value": 5.027862925999216e-07
     }
   },
   "nfct/serial/file/fast/adjoint/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.173677834332758
+      "value": 6.298616570941058
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 6.703817234665621e-07
+      "value": 5.027862925999216e-07
     }
   },
   "nfct/serial/file/fast/adjoint/1d/init_guru_PRE_FULL_PSI": {
@@ -177,101 +177,101 @@
   },
   "nfct/serial/file/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.223489592393106
+      "value": 6.298616570941058
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 5.977373689347587e-07
+      "value": 5.027862925999216e-07
     }
   },
   "nfct/serial/file/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 6.642254369479212
+      "value": 6.6836470600535645
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 2.2790068499034533e-07
+      "value": 2.0718243831652217e-07
     }
   },
   "nfct/serial/file/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 6.642254369479212
+      "value": 6.6836470600535645
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 2.2790068499034533e-07
+      "value": 2.0718243831652217e-07
     }
   },
   "nfct/serial/file/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.569703716912482
+      "value": 6.537519049908499
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 2.6933716412713693e-07
+      "value": 2.900553965901054e-07
     }
   },
   "nfct/serial/file/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.569703716912482
+      "value": 6.537519049908499
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 2.6933716412713693e-07
+      "value": 2.900553965901054e-07
     }
   },
   "nfct/serial/file/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.382617064389583
+      "value": 6.47952709229199
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 4.1436487663304433e-07
+      "value": 3.314918899377517e-07
     }
   },
   "nfct/serial/file/fast/adjoint/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.043619331010489
+      "value": 6.07164807280743
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 9.04441890270391e-07
+      "value": 8.479142366013548e-07
     }
   },
   "nfct/serial/file/fast/forward/1d/init": {
     "accuracy-digits": {
-      "value": 6.839962391151259
+      "value": 6.906909187897539
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 1.4455649477440602e-07
+      "value": 1.2390556491936877e-07
     }
   },
   "nfct/serial/file/fast/forward/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.839962391151259
+      "value": 6.906909187897539
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 1.4455649477440602e-07
+      "value": 1.2390556491936877e-07
     }
   },
   "nfct/serial/file/fast/forward/1d/init_guru_PRE_FULL_PSI": {
@@ -331,200 +331,200 @@
   },
   "nfct/serial/file/fast/forward/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.231557321909343
+      "value": 7.306190941849793
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 5.8673592207014735e-08
+      "value": 4.9409340618922215e-08
     }
   },
   "nfct/serial/file/fast/forward/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.231557321909343
+      "value": 7.279862012311965
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 5.8673592207014735e-08
+      "value": 5.249742329738183e-08
     }
   },
   "nfct/serial/file/fast/forward/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.088791441824797
+      "value": 7.043033973979355
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 8.150956176677937e-08
+      "value": 9.05661750039144e-08
     }
   },
   "nfct/serial/file/fast/forward/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.527016499344566
+      "value": 7.555045241983298
     },
     "bound-digits": {
       "value": 4.844508654223943
     },
     "max-error": {
-      "value": 2.9715531368879056e-08
+      "value": 2.7858309437078788e-08
     }
   },
   "nfct/serial/online/fast/adjoint/1d/init": {
     "accuracy-digits": {
-      "value": 6.199567443359619
+      "value": 6.245324933920295
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 6.315860900940606e-07
+      "value": 5.684274810846546e-07
     }
   },
   "nfct/serial/online/fast/adjoint/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.199567443359619
+      "value": 6.245324933920295
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 6.315860900940606e-07
+      "value": 5.684274810846546e-07
     }
   },
   "nfct/serial/online/fast/adjoint/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.334266017257076
+      "value": 6.354469403345363
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 4.6316313273564447e-07
+      "value": 4.4211026306584245e-07
     }
   },
   "nfct/serial/online/fast/adjoint/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.296477456367676
+      "value": 6.354469403345363
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 5.052688720752485e-07
+      "value": 4.4211026306584245e-07
     }
   },
   "nfct/serial/online/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.334266017257076
+      "value": 6.344250238163677
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 4.6316313273564447e-07
+      "value": 4.5263669790074346e-07
     }
   },
   "nfct/serial/online/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 5.896279955402429
+      "value": 5.857934966612207
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 1.2697553302132292e-06
+      "value": 1.3869635040464345e-06
     }
   },
   "nfct/serial/online/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 5.896279955402429
+      "value": 5.857934966612207
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 1.2697553302132292e-06
+      "value": 1.3869635040464345e-06
     }
   },
   "nfct/serial/online/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.0559807809880235
+      "value": 6.091145223765935
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 8.79061417435878e-07
+      "value": 8.106899258564226e-07
     }
   },
   "nfct/serial/online/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.0559807809880235
+      "value": 6.091145223765935
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 8.79061417435878e-07
+      "value": 8.106899258564226e-07
     }
   },
   "nfct/serial/online/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.294219954353388
+      "value": 6.2620352744538
     },
     "bound-digits": {
       "value": 4.495911220588891
     },
     "max-error": {
-      "value": 5.079021434539754e-07
+      "value": 5.469715347317106e-07
     }
   },
   "nfct/serial/online/fast/adjoint/3d/init": {
     "accuracy-digits": {
-      "value": 6.501482017369971
+      "value": 6.478000946257286
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 3.1515048704022774e-07
+      "value": 3.326588284835452e-07
     }
   },
   "nfct/serial/online/fast/adjoint/3d/init_3d": {
     "accuracy-digits": {
-      "value": 6.501482017369971
+      "value": 6.478000946257286
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 3.1515048704022774e-07
+      "value": 3.326588284835452e-07
     }
   },
   "nfct/serial/online/fast/adjoint/3d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.489582806772963
+      "value": 6.455724538559293
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 3.239046577618865e-07
+      "value": 3.5016719834857213e-07
     }
   },
   "nfct/serial/online/fast/adjoint/3d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.489582806772963
+      "value": 6.455724538559293
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 3.239046577618865e-07
+      "value": 3.5016719834857213e-07
     }
   },
   "nfct/serial/online/fast/adjoint/3d/init_guru_PRE_PSI_m_half": {
@@ -540,35 +540,35 @@
   },
   "nfct/serial/online/fast/adjoint/4d/init": {
     "accuracy-digits": {
-      "value": 6.16329691778743
+      "value": 6.244254446322167
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 6.865988666504563e-07
+      "value": 5.698303198187205e-07
     }
   },
   "nfct/serial/online/fast/adjoint/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.15163731048094
+      "value": 6.220024555615027
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 7.052818205011135e-07
+      "value": 6.0252551747908e-07
     }
   },
   "nfct/serial/online/fast/adjoint/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.080194269820264
+      "value": 6.178325919800002
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 8.313917874147592e-07
+      "value": 6.632451459154254e-07
     }
   },
   "nfct/serial/online/fast/adjoint/4d/init_guru_PRE_PSI_m_half": {
@@ -584,57 +584,57 @@
   },
   "nfct/serial/online/fast/forward/1d/init": {
     "accuracy-digits": {
-      "value": 6.562745345772445
+      "value": 6.554472819806455
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 2.736873057074263e-07
+      "value": 2.789505231248768e-07
     }
   },
   "nfct/serial/online/fast/forward/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.562745345772445
+      "value": 6.554472819806455
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 2.736873057074263e-07
+      "value": 2.789505231248768e-07
     }
   },
   "nfct/serial/online/fast/forward/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.676688698079282
+      "value": 6.665964832687509
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 2.105286966980202e-07
+      "value": 2.1579191411547072e-07
     }
   },
   "nfct/serial/online/fast/forward/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.687684082380746
+      "value": 6.665964832687509
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 2.052654792805697e-07
+      "value": 2.1579191411547072e-07
     }
   },
   "nfct/serial/online/fast/forward/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.61599085772567
+      "value": 6.606650831471527
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 2.4210800120272324e-07
+      "value": 2.4737121862017375e-07
     }
   },
   "nfct/serial/online/fast/forward/2d/init": {
@@ -661,13 +661,13 @@
   },
   "nfct/serial/online/fast/forward/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.419544497462808
+      "value": 7.38612073446836
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 3.8058836082655034e-08
+      "value": 4.110354367981017e-08
     }
   },
   "nfct/serial/online/fast/forward/2d/init_guru_PRE_PSI": {
@@ -683,35 +683,35 @@
   },
   "nfct/serial/online/fast/forward/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.3626396603510695
+      "value": 7.35508652920511
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 4.338707171314127e-08
+      "value": 4.414824772425163e-08
     }
   },
   "nfct/serial/online/fast/forward/3d/init": {
     "accuracy-digits": {
-      "value": 8.30026137697959
+      "value": 8.289795949718906
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 5.008856884813895e-09
+      "value": 5.131024050086808e-09
     }
   },
   "nfct/serial/online/fast/forward/3d/init_3d": {
     "accuracy-digits": {
-      "value": 8.30026137697959
+      "value": 8.289795949718906
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 5.008856884813895e-09
+      "value": 5.131024050086808e-09
     }
   },
   "nfct/serial/online/fast/forward/3d/init_guru_PRE_FULL_PSI": {
@@ -727,68 +727,68 @@
   },
   "nfct/serial/online/fast/forward/3d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 8.180651480293838
+      "value": 8.164857222507633
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 6.597030921540181e-09
+      "value": 6.841365252086007e-09
     }
   },
   "nfct/serial/online/fast/forward/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 8.356742739349519
+      "value": 8.333261657348247
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 4.398020614360121e-09
+      "value": 4.6423549449059465e-09
     }
   },
   "nfct/serial/online/fast/forward/4d/init": {
     "accuracy-digits": {
-      "value": 8.239662570780027
+      "value": 8.21421545755271
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 5.758872045902308e-09
+      "value": 6.106390060267586e-09
     }
   },
   "nfct/serial/online/fast/forward/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 8.157992543465935
+      "value": 8.116599845694537
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 6.950362507751606e-09
+      "value": 7.645398980571372e-09
     }
   },
   "nfct/serial/online/fast/forward/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 8.1901772247028
+      "value": 8.100000575676512
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 6.453908074632864e-09
+      "value": 7.943271818078301e-09
     }
   },
   "nfct/serial/online/fast/forward/4d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 8.312894483630977
+      "value": 8.32639696071107
     },
     "bound-digits": {
       "value": 4.543478658559962
     },
     "max-error": {
-      "value": 4.865253977470729e-09
+      "value": 4.7163175587172645e-09
     }
   },
   "nfft/omp/file/direct/adjoint/1d/init_guru": {
@@ -859,134 +859,134 @@
   },
   "nfft/omp/file/fast/adjoint/1d/init": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/omp/file/fast/adjoint/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/omp/file/fast/adjoint/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/omp/file/fast/adjoint/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/omp/file/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.131729414452039
+      "value": 6.151553137093344
     },
     "bound-digits": {
       "value": 5.058277143006601
     },
     "max-error": {
-      "value": 7.383641218439152e-07
+      "value": 7.054185289234738e-07
     }
   },
   "nfft/omp/file/fast/adjoint/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.4837051438837605
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.2831812291078677e-07
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.4837051438837605
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.2831812291078677e-07
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.4837051438837605
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.2831812291078677e-07
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.4837051438837605
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.2831812291078677e-07
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.262170922041516
+      "value": 6.263338292921391
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 5.468007202580338e-07
+      "value": 5.4533290949621e-07
     }
   },
   "nfft/omp/file/fast/adjoint/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.4837051438837605
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.2831812291078677e-07
     }
   },
   "nfft/omp/file/fast/adjoint/3d/init_guru_PRE_PSI_m_half": {
@@ -1002,46 +1002,46 @@
   },
   "nfft/omp/file/fast/forward/1d/init": {
     "accuracy-digits": {
-      "value": 6.86433860393353
+      "value": 6.8778018501589555
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.366662871760127e-07
+      "value": 1.3249459129838215e-07
     }
   },
   "nfft/omp/file/fast/forward/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.86433860393353
+      "value": 6.8778018501589555
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.366662871760127e-07
+      "value": 1.3249459129838215e-07
     }
   },
   "nfft/omp/file/fast/forward/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.86433860393353
+      "value": 6.8778018501589555
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.366662871760127e-07
+      "value": 1.3249459129838215e-07
     }
   },
   "nfft/omp/file/fast/forward/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.86433860393353
+      "value": 6.8778018501589555
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.366662871760127e-07
+      "value": 1.3249459129838215e-07
     }
   },
   "nfft/omp/file/fast/forward/1d/init_guru_PRE_PSI_m_half": {
@@ -1057,398 +1057,398 @@
   },
   "nfft/omp/file/fast/forward/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.828295387234115
+      "value": 6.793004830652978
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.4849253204829438e-07
+      "value": 1.6106277200833574e-07
     }
   },
   "nfft/omp/file/fast/forward/2d/init": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/omp/file/fast/forward/2d/init_2d": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/omp/file/fast/forward/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/omp/file/fast/forward/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/omp/file/fast/forward/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.013732931785759
+      "value": 6.9399683053952765
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 9.688734792234754e-08
+      "value": 1.1482374162596898e-07
     }
   },
   "nfft/omp/file/fast/forward/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/omp/file/fast/forward/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.220700241011919
+      "value": 7.108293639576598
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.015888232013822e-08
+      "value": 7.793030221137087e-08
     }
   },
   "nfft/omp/online/fast/adjoint/1d/init": {
     "accuracy-digits": {
-      "value": 6.250915498385315
+      "value": 6.252171454826277
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.611571509689384e-07
+      "value": 5.595366587840545e-07
     }
   },
   "nfft/omp/online/fast/adjoint/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.250915498385315
+      "value": 6.252171454826277
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.611571509689384e-07
+      "value": 5.595366587840545e-07
     }
   },
   "nfft/omp/online/fast/adjoint/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.250915498385315
+      "value": 6.252171454826277
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.611571509689384e-07
+      "value": 5.595366587840545e-07
     }
   },
   "nfft/omp/online/fast/adjoint/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.250915498385315
+      "value": 6.252171454826277
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.611571509689384e-07
+      "value": 5.595366587840545e-07
     }
   },
   "nfft/omp/online/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.250285101708113
+      "value": 6.26383617722299
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.619722855954024e-07
+      "value": 5.44708086636092e-07
     }
   },
   "nfft/omp/online/fast/adjoint/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.250915498385315
+      "value": 6.252171454826277
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.611571509689384e-07
+      "value": 5.595366587840545e-07
     }
   },
   "nfft/omp/online/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 5.848529526182078
+      "value": 5.855800051843242
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.4173283489071764e-06
+      "value": 1.393798356730258e-06
     }
   },
   "nfft/omp/online/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 5.848529526182078
+      "value": 5.855800051843242
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.4173283489071764e-06
+      "value": 1.393798356730258e-06
     }
   },
   "nfft/omp/online/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 5.848529526182078
+      "value": 5.855800051843242
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.4173283489071764e-06
+      "value": 1.393798356730258e-06
     }
   },
   "nfft/omp/online/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.848529526182078
+      "value": 5.855800051843242
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.4173283489071764e-06
+      "value": 1.393798356730258e-06
     }
   },
   "nfft/omp/online/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.047722731314432
+      "value": 6.067979233269308
     },
     "bound-digits": {
       "value": 4.615115815260556
     },
     "max-error": {
-      "value": 8.959365800365049e-07
+      "value": 8.551076007279335e-07
     }
   },
   "nfft/omp/online/fast/adjoint/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.848529526182078
+      "value": 5.855800051843242
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.4173283489071764e-06
+      "value": 1.393798356730258e-06
     }
   },
   "nfft/omp/online/fast/adjoint/3d/init": {
     "accuracy-digits": {
-      "value": 6.095933386811393
+      "value": 6.006575981580335
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.018010362320638e-07
+      "value": 9.849723028310109e-07
     }
   },
   "nfft/omp/online/fast/adjoint/3d/init_3d": {
     "accuracy-digits": {
-      "value": 6.095933386811393
+      "value": 6.006575981580335
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.018010362320638e-07
+      "value": 9.849723028310109e-07
     }
   },
   "nfft/omp/online/fast/adjoint/3d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.095933386811393
+      "value": 6.006575981580335
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.018010362320638e-07
+      "value": 9.849723028310109e-07
     }
   },
   "nfft/omp/online/fast/adjoint/3d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.095933386811393
+      "value": 6.006575981580335
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.018010362320638e-07
+      "value": 9.849723028310109e-07
     }
   },
   "nfft/omp/online/fast/adjoint/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.163635171955206
+      "value": 6.17006395916628
     },
     "bound-digits": {
       "value": 4.811916274361463
     },
     "max-error": {
-      "value": 6.860643111394893e-07
+      "value": 6.759834150216193e-07
     }
   },
   "nfft/omp/online/fast/adjoint/3d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.095933386811393
+      "value": 6.006575981580335
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.018010362320638e-07
+      "value": 9.849723028310109e-07
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init": {
     "accuracy-digits": {
-      "value": 5.595852929469009
+      "value": 5.722937242078017
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.53598727795179e-06
+      "value": 1.892617092380533e-06
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 5.603513065333513
+      "value": 5.679809407895219
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.4916494112403598e-06
+      "value": 2.090213229166693e-06
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.603513065333513
+      "value": 5.679809407895219
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.4916494112403598e-06
+      "value": 2.090213229166693e-06
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.019497174382342
+      "value": 5.976805535407488
     },
     "bound-digits": {
-      "value": 4.727723098586588
+      "value": 4.727723056384148
     },
     "max-error": {
-      "value": 9.56098915594339e-07
+      "value": 1.0548591262704576e-06
     }
   },
   "nfft/omp/online/fast/adjoint/4d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.603158906575363
+      "value": 5.677540471671303
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.4936821318988223e-06
+      "value": 2.101161953760311e-06
     }
   },
   "nfft/omp/online/fast/forward/1d/init": {
     "accuracy-digits": {
-      "value": 6.412475310177622
+      "value": 6.385043566706382
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 3.8683404568473634e-07
+      "value": 4.120561811760126e-07
     }
   },
   "nfft/omp/online/fast/forward/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.412475310177622
+      "value": 6.385043566706382
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 3.8683404568473634e-07
+      "value": 4.120561811760126e-07
     }
   },
   "nfft/omp/online/fast/forward/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.412475310177622
+      "value": 6.385043566706382
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 3.8683404568473634e-07
+      "value": 4.120561811760126e-07
     }
   },
   "nfft/omp/online/fast/forward/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.412475310177622
+      "value": 6.385043566706382
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 3.8683404568473634e-07
+      "value": 4.120561811760126e-07
     }
   },
   "nfft/omp/online/fast/forward/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.416417703193139
+      "value": 6.416875567005668
     },
     "bound-digits": {
       "value": 4.811916274361463
     },
     "max-error": {
-      "value": 3.8333837437676266e-07
+      "value": 3.8293444504233776e-07
     }
   },
   "nfft/omp/online/fast/forward/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
@@ -1464,189 +1464,189 @@
   },
   "nfft/omp/online/fast/forward/2d/init": {
     "accuracy-digits": {
-      "value": 7.1230001633474185
+      "value": 7.130621232750479
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.533552803806742e-08
+      "value": 7.402505985965036e-08
     }
   },
   "nfft/omp/online/fast/forward/2d/init_2d": {
     "accuracy-digits": {
-      "value": 7.1230001633474185
+      "value": 7.130621232750479
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.533552803806742e-08
+      "value": 7.402505985965036e-08
     }
   },
   "nfft/omp/online/fast/forward/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.1230001633474185
+      "value": 7.130621232750479
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.533552803806742e-08
+      "value": 7.402505985965036e-08
     }
   },
   "nfft/omp/online/fast/forward/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.1230001633474185
+      "value": 7.130621232750479
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.533552803806742e-08
+      "value": 7.402505985965036e-08
     }
   },
   "nfft/omp/online/fast/forward/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.115656255777372
+      "value": 7.121106882696653
     },
     "bound-digits": {
       "value": 4.615115815260556
     },
     "max-error": {
-      "value": 7.662028167487733e-08
+      "value": 7.566466564412622e-08
     }
   },
   "nfft/omp/online/fast/forward/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.1230001633474185
+      "value": 7.130621232750479
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.533552803806742e-08
+      "value": 7.402505985965036e-08
     }
   },
   "nfft/omp/online/fast/forward/3d/init": {
     "accuracy-digits": {
-      "value": 7.235640963334714
+      "value": 7.233074978109457
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.8124474122678293e-08
+      "value": 5.846891326655168e-08
     }
   },
   "nfft/omp/online/fast/forward/3d/init_3d": {
     "accuracy-digits": {
-      "value": 7.235640963334714
+      "value": 7.233074978109457
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.8124474122678293e-08
+      "value": 5.846891326655168e-08
     }
   },
   "nfft/omp/online/fast/forward/3d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.235640963334714
+      "value": 7.233074978109457
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.8124474122678293e-08
+      "value": 5.846891326655168e-08
     }
   },
   "nfft/omp/online/fast/forward/3d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.235640963334714
+      "value": 7.233074978109457
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.8124474122678293e-08
+      "value": 5.846891326655168e-08
     }
   },
   "nfft/omp/online/fast/forward/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.262181983363622
+      "value": 7.264712739012828
     },
     "bound-digits": {
       "value": 4.811916274361463
     },
     "max-error": {
-      "value": 5.4678679362041294e-08
+      "value": 5.436097794131456e-08
     }
   },
   "nfft/omp/online/fast/forward/3d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.235640963334714
+      "value": 7.233074978109457
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.8124474122678293e-08
+      "value": 5.846891326655168e-08
     }
   },
   "nfft/omp/online/fast/forward/4d/init": {
     "accuracy-digits": {
-      "value": 7.390173476959092
+      "value": 7.385512452681283
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.0721758409745235e-08
+      "value": 4.11611544848256e-08
     }
   },
   "nfft/omp/online/fast/forward/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.390173476959092
+      "value": 7.385512452681283
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.0721758409745235e-08
+      "value": 4.11611544848256e-08
     }
   },
   "nfft/omp/online/fast/forward/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.390173476959092
+      "value": 7.385512452681283
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.0721758409745235e-08
+      "value": 4.11611544848256e-08
     }
   },
   "nfft/omp/online/fast/forward/4d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.373135118797994
+      "value": 7.372807502674959
     },
     "bound-digits": {
-      "value": 4.727723098586588
+      "value": 4.727723056384148
     },
     "max-error": {
-      "value": 4.2351118167971435e-08
+      "value": 4.2383078380225925e-08
     }
   },
   "nfft/omp/online/fast/forward/4d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.372896957115729
+      "value": 7.363798137315883
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.237434936271711e-08
+      "value": 4.327149127902885e-08
     }
   },
   "nfft/serial/file/direct/adjoint/1d/init_guru": {
@@ -1662,24 +1662,24 @@
   },
   "nfft/serial/file/direct/adjoint/2d/init_guru": {
     "accuracy-digits": {
-      "value": 6.461000492024627
+      "value": 6.461000456343794
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.459389859017392e-07
+      "value": 3.4593901432344865e-07
     }
   },
   "nfft/serial/file/direct/adjoint/3d/init_guru": {
     "accuracy-digits": {
-      "value": 6.568683713130838
+      "value": 6.568683758852103
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 2.699704850783746e-07
+      "value": 2.699704566566652e-07
     }
   },
   "nfft/serial/file/direct/forward/1d/init_guru": {
@@ -1706,123 +1706,123 @@
   },
   "nfft/serial/file/direct/forward/3d/init_guru": {
     "accuracy-digits": {
-      "value": 7.639197189755893
+      "value": 7.639197223369237
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 2.2951063272103056e-08
+      "value": 2.2951061495746217e-08
     }
   },
   "nfft/serial/file/fast/adjoint/1d/init": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/serial/file/fast/adjoint/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/serial/file/fast/adjoint/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/serial/file/fast/adjoint/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/serial/file/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.131729414452039
+      "value": 6.151553137093344
     },
     "bound-digits": {
       "value": 5.058277143006601
     },
     "max-error": {
-      "value": 7.383641218439152e-07
+      "value": 7.054185289234738e-07
     }
   },
   "nfft/serial/file/fast/adjoint/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.094259254875064
+      "value": 6.093112550899331
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.048978088481817e-07
+      "value": 8.070258559200738e-07
     }
   },
   "nfft/serial/file/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 6.483260162136304
+      "value": 6.4798491530793605
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.286546927938616e-07
+      "value": 3.312461558380164e-07
     }
   },
   "nfft/serial/file/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 6.483260162136304
+      "value": 6.4798491530793605
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.286546927938616e-07
+      "value": 3.312461558380164e-07
     }
   },
   "nfft/serial/file/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.4824906561722395
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.292375367891509e-07
     }
   },
   "nfft/serial/file/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.478214428160845
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.3249534681090154e-07
     }
   },
   "nfft/serial/file/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
@@ -1838,68 +1838,68 @@
   },
   "nfft/serial/file/fast/adjoint/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.481599663705293
+      "value": 6.478214428160845
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 3.299136892565002e-07
+      "value": 3.3249534681090154e-07
     }
   },
   "nfft/serial/file/fast/adjoint/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.074785336916254
+      "value": 6.051749202378193
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 8.418111292485264e-07
+      "value": 8.876684773895249e-07
     }
   },
   "nfft/serial/file/fast/forward/1d/init": {
     "accuracy-digits": {
-      "value": 6.858388993401493
+      "value": 6.865071563571087
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.3855142810825782e-07
+      "value": 1.3643582974509627e-07
     }
   },
   "nfft/serial/file/fast/forward/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.858388993401493
+      "value": 6.865071563571087
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.3855142810825782e-07
+      "value": 1.3643582974509627e-07
     }
   },
   "nfft/serial/file/fast/forward/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.858388993401493
+      "value": 6.865071563571087
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.3855142810825782e-07
+      "value": 1.3643582974509627e-07
     }
   },
   "nfft/serial/file/fast/forward/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.858388993401493
+      "value": 6.865071563571087
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.3855142810825782e-07
+      "value": 1.3643582974509627e-07
     }
   },
   "nfft/serial/file/fast/forward/1d/init_guru_PRE_PSI_m_half": {
@@ -1915,398 +1915,398 @@
   },
   "nfft/serial/file/fast/forward/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.799618990058565
+      "value": 6.86433860393353
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 1.586284241739122e-07
+      "value": 1.366662871760127e-07
     }
   },
   "nfft/serial/file/fast/forward/2d/init": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/serial/file/fast/forward/2d/init_2d": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/serial/file/fast/forward/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/serial/file/fast/forward/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/serial/file/fast/forward/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.013732931785759
+      "value": 6.9399683053952765
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 9.688734792234754e-08
+      "value": 1.1482374162596898e-07
     }
   },
   "nfft/serial/file/fast/forward/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.206179738964128
+      "value": 7.209864754601725
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.220427906100667e-08
+      "value": 6.167870481021964e-08
     }
   },
   "nfft/serial/file/fast/forward/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.220700241011919
+      "value": 7.108293639576598
     },
     "bound-digits": {
       "value": 5.175501873265367
     },
     "max-error": {
-      "value": 6.015888232013822e-08
+      "value": 7.793030221137087e-08
     }
   },
   "nfft/serial/online/fast/adjoint/1d/init": {
     "accuracy-digits": {
-      "value": 6.298438472835725
+      "value": 6.2840455457409465
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.029925205235486e-07
+      "value": 5.199414658818569e-07
     }
   },
   "nfft/serial/online/fast/adjoint/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.298438472835725
+      "value": 6.2840455457409465
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.029925205235486e-07
+      "value": 5.199414658818569e-07
     }
   },
   "nfft/serial/online/fast/adjoint/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.298438472835725
+      "value": 6.2840455457409465
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.029925205235486e-07
+      "value": 5.199414658818569e-07
     }
   },
   "nfft/serial/online/fast/adjoint/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.298438472835725
+      "value": 6.2840455457409465
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.029925205235486e-07
+      "value": 5.199414658818569e-07
     }
   },
   "nfft/serial/online/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.283174877526327
+      "value": 6.296782784006538
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.209848836784658e-07
+      "value": 5.04913771237625e-07
     }
   },
   "nfft/serial/online/fast/adjoint/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.298438472835725
+      "value": 6.2840455457409465
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.029925205235486e-07
+      "value": 5.199414658818569e-07
     }
   },
   "nfft/serial/online/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 5.892829803677459
+      "value": 5.898449510928696
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.2798827810911462e-06
+      "value": 1.263427975572995e-06
     }
   },
   "nfft/serial/online/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 5.892829803677459
+      "value": 5.898449510928696
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.2798827810911462e-06
+      "value": 1.263427975572995e-06
     }
   },
   "nfft/serial/online/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 5.847769728777754
+      "value": 5.855800051843242
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.4198101325746393e-06
+      "value": 1.393798356730258e-06
     }
   },
   "nfft/serial/online/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.892829803677459
+      "value": 5.898449510928696
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.2798827810911462e-06
+      "value": 1.263427975572995e-06
     }
   },
   "nfft/serial/online/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.059754452946591
+      "value": 6.088416824802168
     },
     "bound-digits": {
       "value": 4.615115815260556
     },
     "max-error": {
-      "value": 8.714561658962339e-07
+      "value": 8.157990123436321e-07
     }
   },
   "nfft/serial/online/fast/adjoint/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.892829803677459
+      "value": 5.898449510928696
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 1.2798827810911462e-06
+      "value": 1.263427975572995e-06
     }
   },
   "nfft/serial/online/fast/adjoint/3d/init": {
     "accuracy-digits": {
-      "value": 6.061663601117315
+      "value": 5.97558001706086
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.6763367335152e-07
+      "value": 1.0578399951555184e-06
     }
   },
   "nfft/serial/online/fast/adjoint/3d/init_3d": {
     "accuracy-digits": {
-      "value": 6.061663601117315
+      "value": 5.97558001706086
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.6763367335152e-07
+      "value": 1.0578399951555184e-06
     }
   },
   "nfft/serial/online/fast/adjoint/3d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.083858279005833
+      "value": 5.996464422948138
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.244070954788185e-07
+      "value": 1.0081741947942646e-06
     }
   },
   "nfft/serial/online/fast/adjoint/3d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.061663601117315
+      "value": 5.97558001706086
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.6763367335152e-07
+      "value": 1.0578399951555184e-06
     }
   },
   "nfft/serial/online/fast/adjoint/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.149177855950292
+      "value": 6.163635171955206
     },
     "bound-digits": {
       "value": 4.811916274361463
     },
     "max-error": {
-      "value": 7.092872351677215e-07
+      "value": 6.860643111394893e-07
     }
   },
   "nfft/serial/online/fast/adjoint/3d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.061663601117315
+      "value": 5.97558001706086
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 8.6763367335152e-07
+      "value": 1.0578399951555184e-06
     }
   },
   "nfft/serial/online/fast/adjoint/4d/init": {
     "accuracy-digits": {
-      "value": 5.595852929469009
+      "value": 5.722937242078017
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.53598727795179e-06
+      "value": 1.892617092380533e-06
     }
   },
   "nfft/serial/online/fast/adjoint/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 5.594650155836633
+      "value": 5.703915316592958
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.5430204004806e-06
+      "value": 1.9773551684920676e-06
     }
   },
   "nfft/serial/online/fast/adjoint/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.594650155836633
+      "value": 5.703915316592958
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.5430204004806e-06
+      "value": 1.9773551684920676e-06
     }
   },
   "nfft/serial/online/fast/adjoint/4d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.004524430646964
+      "value": 5.9756064353175145
     },
     "bound-digits": {
-      "value": 4.727723098586588
+      "value": 4.727723056384148
     },
     "max-error": {
-      "value": 9.896361916617025e-07
+      "value": 1.057775648405368e-06
     }
   },
   "nfft/serial/online/fast/adjoint/4d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.594295427444568
+      "value": 5.7013535257788295
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 2.5450983685004758e-06
+      "value": 1.989053544093622e-06
     }
   },
   "nfft/serial/online/fast/forward/1d/init": {
     "accuracy-digits": {
-      "value": 6.386246630940527
+      "value": 6.360391714128425
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.1091630009759683e-07
+      "value": 4.3612229205791664e-07
     }
   },
   "nfft/serial/online/fast/forward/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.386246630940527
+      "value": 6.360391714128425
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.1091630009759683e-07
+      "value": 4.3612229205791664e-07
     }
   },
   "nfft/serial/online/fast/forward/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.386246630940527
+      "value": 6.360391714128425
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.1091630009759683e-07
+      "value": 4.3612229205791664e-07
     }
   },
   "nfft/serial/online/fast/forward/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.386246630940527
+      "value": 6.360391714128425
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.1091630009759683e-07
+      "value": 4.3612229205791664e-07
     }
   },
   "nfft/serial/online/fast/forward/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.3897368163447865
+      "value": 6.390141772246874
     },
     "bound-digits": {
       "value": 4.811916274361463
     },
     "max-error": {
-      "value": 4.0762722619547276e-07
+      "value": 4.0724731320551655e-07
     }
   },
   "nfft/serial/online/fast/forward/1d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
@@ -2322,189 +2322,189 @@
   },
   "nfft/serial/online/fast/forward/2d/init": {
     "accuracy-digits": {
-      "value": 7.117296995219542
+      "value": 7.124824271948166
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.633136078766256e-08
+      "value": 7.501976995172299e-08
     }
   },
   "nfft/serial/online/fast/forward/2d/init_2d": {
     "accuracy-digits": {
-      "value": 7.117296995219542
+      "value": 7.124824271948166
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.633136078766256e-08
+      "value": 7.501976995172299e-08
     }
   },
   "nfft/serial/online/fast/forward/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.117296995219542
+      "value": 7.124824271948166
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.633136078766256e-08
+      "value": 7.501976995172299e-08
     }
   },
   "nfft/serial/online/fast/forward/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.117296995219542
+      "value": 7.124824271948166
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.633136078766256e-08
+      "value": 7.501976995172299e-08
     }
   },
   "nfft/serial/online/fast/forward/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.1103040592373565
+      "value": 7.115674097772567
     },
     "bound-digits": {
       "value": 4.615115815260556
     },
     "max-error": {
-      "value": 7.757038389399895e-08
+      "value": 7.661713397055792e-08
     }
   },
   "nfft/serial/online/fast/forward/2d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.117296995219542
+      "value": 7.124824271948166
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 7.633136078766256e-08
+      "value": 7.501976995172299e-08
     }
   },
   "nfft/serial/online/fast/forward/3d/init": {
     "accuracy-digits": {
-      "value": 7.240567445462419
+      "value": 7.23798583192362
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.746885634039245e-08
+      "value": 5.7811490705717006e-08
     }
   },
   "nfft/serial/online/fast/forward/3d/init_3d": {
     "accuracy-digits": {
-      "value": 7.240567445462419
+      "value": 7.23798583192362
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.746885634039245e-08
+      "value": 5.7811490705717006e-08
     }
   },
   "nfft/serial/online/fast/forward/3d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.240567445462419
+      "value": 7.23798583192362
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.746885634039245e-08
+      "value": 5.7811490705717006e-08
     }
   },
   "nfft/serial/online/fast/forward/3d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.240567445462419
+      "value": 7.23798583192362
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.746885634039245e-08
+      "value": 5.7811490705717006e-08
     }
   },
   "nfft/serial/online/fast/forward/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.267458451565249
+      "value": 7.270021181787102
     },
     "bound-digits": {
       "value": 4.811916274361463
     },
     "max-error": {
-      "value": 5.401837910312679e-08
+      "value": 5.3700560442848655e-08
     }
   },
   "nfft/serial/online/fast/forward/3d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.240567445462419
+      "value": 7.23798583192362
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 5.746885634039245e-08
+      "value": 5.7811490705717006e-08
     }
   },
   "nfft/serial/online/fast/forward/4d/init": {
     "accuracy-digits": {
-      "value": 7.404513336669959
+      "value": 7.399694111870388
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 3.939913284511931e-08
+      "value": 3.983876695201616e-08
     }
   },
   "nfft/serial/online/fast/forward/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.404513336669959
+      "value": 7.399694111870388
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 3.939913284511931e-08
+      "value": 3.983876695201616e-08
     }
   },
   "nfft/serial/online/fast/forward/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.404513336669959
+      "value": 7.399694111870388
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 3.939913284511931e-08
+      "value": 3.983876695201616e-08
     }
   },
   "nfft/serial/online/fast/forward/4d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.386731748935521
+      "value": 7.386408967884283
     },
     "bound-digits": {
-      "value": 4.727723098586588
+      "value": 4.727723056384148
     },
     "max-error": {
-      "value": 4.1045755239110804e-08
+      "value": 4.10762730496117e-08
     }
   },
   "nfft/serial/online/fast/forward/4d/init_guru_no_PRE_PHI_HUT_no_PRE_PSI": {
     "accuracy-digits": {
-      "value": 7.386660220406831
+      "value": 7.377277754923998
     },
     "bound-digits": {
       "value": 4.874471877601386
     },
     "max-error": {
-      "value": 4.105251605324156e-08
+      "value": 4.194906111365526e-08
     }
   },
   "nfst/omp/file/direct/adjoint/1d/init_guru": {
@@ -2685,101 +2685,101 @@
   },
   "nfst/serial/file/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.283933649967835
+      "value": 6.145630951801554
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 5.200754458201118e-07
+      "value": 7.151037380026537e-07
     }
   },
   "nfst/serial/file/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 6.571598096066546
+      "value": 6.6173556224276435
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 2.681648822999705e-07
+      "value": 2.4134837417477684e-07
     }
   },
   "nfst/serial/file/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 6.571598096066546
+      "value": 6.6173556224276435
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 2.681648822999705e-07
+      "value": 2.4134837417477684e-07
     }
   },
   "nfst/serial/file/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.492416873033478
+      "value": 6.530205423461715
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 3.217978417069389e-07
+      "value": 2.949813620034547e-07
     }
   },
   "nfst/serial/file/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.492416873033478
+      "value": 6.530205423461715
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 3.217978417069389e-07
+      "value": 2.949813620034547e-07
     }
   },
   "nfst/serial/file/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.492416873033478
+      "value": 6.530205423461715
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 3.217978417069389e-07
+      "value": 2.949813620034547e-07
     }
   },
   "nfst/serial/file/fast/adjoint/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.308553806876533
+      "value": 6.26508811787986
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 4.914124929200625e-07
+      "value": 5.431401177702355e-07
     }
   },
   "nfst/serial/file/fast/forward/1d/init": {
     "accuracy-digits": {
-      "value": 6.906600875860131
+      "value": 6.936862488589727
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 1.239935585317653e-07
+      "value": 1.156478361963309e-07
     }
   },
   "nfst/serial/file/fast/forward/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.906600875860131
+      "value": 6.936862488589727
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 1.239935585317653e-07
+      "value": 1.156478361963309e-07
     }
   },
   "nfst/serial/file/fast/forward/1d/init_guru_PRE_FULL_PSI": {
@@ -2817,35 +2817,35 @@
   },
   "nfst/serial/file/fast/forward/2d/init": {
     "accuracy-digits": {
-      "value": 7.449108247759279
+      "value": 7.411319694102597
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 3.555426886237001e-08
+      "value": 3.878647447663752e-08
     }
   },
   "nfst/serial/file/fast/forward/2d/init_2d": {
     "accuracy-digits": {
-      "value": 7.449108247759279
+      "value": 7.411319694102597
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 3.555426886237001e-08
+      "value": 3.878647447663752e-08
     }
   },
   "nfst/serial/file/fast/forward/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 7.361063790726538
+      "value": 7.395825882221987
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 4.354479088419794e-08
+      "value": 4.019519295184182e-08
     }
   },
   "nfst/serial/file/fast/forward/2d/init_guru_PRE_PSI": {
@@ -2872,123 +2872,123 @@
   },
   "nfst/serial/file/fast/forward/3d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 7.582903676269978
+      "value": 7.561714381418171
     },
     "bound-digits": {
       "value": 4.809746547964731
     },
     "max-error": {
-      "value": 2.612740779284195e-08
+      "value": 2.7433777916030522e-08
     }
   },
   "nfst/serial/online/fast/adjoint/1d/init": {
     "accuracy-digits": {
-      "value": 6.261715350108465
+      "value": 6.334266017257076
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 5.473746114148526e-07
+      "value": 4.6316313273564447e-07
     }
   },
   "nfst/serial/online/fast/adjoint/1d/init_1d": {
     "accuracy-digits": {
-      "value": 6.261715350108465
+      "value": 6.334266017257076
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 5.473746114148526e-07
+      "value": 4.6316313273564447e-07
     }
   },
   "nfst/serial/online/fast/adjoint/1d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.3866540867167645
+      "value": 6.375658702415301
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 4.105309585611394e-07
+      "value": 4.210573933960404e-07
     }
   },
   "nfst/serial/online/fast/adjoint/1d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.3866540867167645
+      "value": 6.375658702415301
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 4.105309585611394e-07
+      "value": 4.210573933960404e-07
     }
   },
   "nfst/serial/online/fast/adjoint/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.397935097126453
+      "value": 6.446239776701009
     },
     "bound-digits": {
-      "value": 4.4806351519585235
+      "value": 4.480850375207015
     },
     "max-error": {
-      "value": 4.000045237262384e-07
+      "value": 3.5789878438663436e-07
     }
   },
   "nfst/serial/online/fast/adjoint/2d/init": {
     "accuracy-digits": {
-      "value": 6.001623125273222
+      "value": 6.1125962233097155
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 9.962695912690833e-07
+      "value": 7.716205345786875e-07
     }
   },
   "nfst/serial/online/fast/adjoint/2d/init_2d": {
     "accuracy-digits": {
-      "value": 6.001623125273222
+      "value": 6.1125962233097155
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 9.962695912690833e-07
+      "value": 7.716205345786875e-07
     }
   },
   "nfst/serial/online/fast/adjoint/2d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 5.964900345036829
+      "value": 5.913313272925993
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 1.0841756648005685e-06
+      "value": 1.2209186479594791e-06
     }
   },
   "nfst/serial/online/fast/adjoint/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 5.964900345036829
+      "value": 5.913313272925993
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 1.0841756648005685e-06
+      "value": 1.2209186479594791e-06
     }
   },
   "nfst/serial/online/fast/adjoint/2d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.294219954353388
+      "value": 6.2620352744538
     },
     "bound-digits": {
       "value": 4.481279658446326
     },
     "max-error": {
-      "value": 5.079021434539754e-07
+      "value": 5.469715347317106e-07
     }
   },
   "nfst/serial/online/fast/adjoint/3d/init": {
@@ -3048,35 +3048,35 @@
   },
   "nfst/serial/online/fast/adjoint/4d/init": {
     "accuracy-digits": {
-      "value": 6.2945595471523355
+      "value": 6.411536166874053
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 5.075051490166516e-07
+      "value": 3.8767146293139376e-07
     }
   },
   "nfst/serial/online/fast/adjoint/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 6.491765168051425
+      "value": 6.357486399892163
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 3.222810960323841e-07
+      "value": 4.3904961444241053e-07
     }
   },
   "nfst/serial/online/fast/adjoint/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 6.491765168051425
+      "value": 6.357486399892163
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 3.222810960323841e-07
+      "value": 4.3904961444241053e-07
     }
   },
   "nfst/serial/online/fast/adjoint/4d/init_guru_PRE_PSI_m_half": {
@@ -3136,49 +3136,16 @@
   },
   "nfst/serial/online/fast/forward/1d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 6.60191535196357
+      "value": 6.592771936534132
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 2.5008327497744176e-07
+      "value": 2.554042168867454e-07
     }
   },
   "nfst/serial/online/fast/forward/2d/init": {
-    "accuracy-digits": {
-      "value": 7.546115484800074
-    },
-    "bound-digits": {
-      "value": 4.50871655230075
-    },
-    "max-error": {
-      "value": 2.843704827171223e-08
-    }
-  },
-  "nfst/serial/online/fast/forward/2d/init_2d": {
-    "accuracy-digits": {
-      "value": 7.546115484800074
-    },
-    "bound-digits": {
-      "value": 4.50871655230075
-    },
-    "max-error": {
-      "value": 2.843704827171223e-08
-    }
-  },
-  "nfst/serial/online/fast/forward/2d/init_guru_PRE_FULL_PSI": {
-    "accuracy-digits": {
-      "value": 7.546115484800074
-    },
-    "bound-digits": {
-      "value": 4.50871655230075
-    },
-    "max-error": {
-      "value": 2.843704827171223e-08
-    }
-  },
-  "nfst/serial/online/fast/forward/2d/init_guru_PRE_PSI": {
     "accuracy-digits": {
       "value": 7.558349932690903
     },
@@ -3187,6 +3154,39 @@
     },
     "max-error": {
       "value": 2.7647130806940368e-08
+    }
+  },
+  "nfst/serial/online/fast/forward/2d/init_2d": {
+    "accuracy-digits": {
+      "value": 7.558349932690903
+    },
+    "bound-digits": {
+      "value": 4.50871655230075
+    },
+    "max-error": {
+      "value": 2.7647130806940368e-08
+    }
+  },
+  "nfst/serial/online/fast/forward/2d/init_guru_PRE_FULL_PSI": {
+    "accuracy-digits": {
+      "value": 7.55218962830922
+    },
+    "bound-digits": {
+      "value": 4.50871655230075
+    },
+    "max-error": {
+      "value": 2.8042089539326298e-08
+    }
+  },
+  "nfst/serial/online/fast/forward/2d/init_guru_PRE_PSI": {
+    "accuracy-digits": {
+      "value": 7.564598877519462
+    },
+    "bound-digits": {
+      "value": 4.50871655230075
+    },
+    "max-error": {
+      "value": 2.7252172074554437e-08
     }
   },
   "nfst/serial/online/fast/forward/2d/init_guru_PRE_PSI_m_half": {
@@ -3224,24 +3224,24 @@
   },
   "nfst/serial/online/fast/forward/3d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 8.054146561990615
+      "value": 8.080475489789231
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 8.827819364398692e-09
+      "value": 8.308536081358397e-09
     }
   },
   "nfst/serial/online/fast/forward/3d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 8.054146561990615
+      "value": 8.080475489789231
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 8.827819364398692e-09
+      "value": 8.308536081358397e-09
     }
   },
   "nfst/serial/online/fast/forward/3d/init_guru_PRE_PSI_m_half": {
@@ -3257,46 +3257,46 @@
   },
   "nfst/serial/online/fast/forward/4d/init": {
     "accuracy-digits": {
-      "value": 8.249474509690755
+      "value": 8.25392886171146
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 5.630221622254794e-09
+      "value": 5.572770245265701e-09
     }
   },
   "nfst/serial/online/fast/forward/4d/init_guru_PRE_FULL_PSI": {
     "accuracy-digits": {
-      "value": 8.291310569500926
+      "value": 8.25392886171146
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 5.113160561620589e-09
+      "value": 5.572770245265701e-09
     }
   },
   "nfst/serial/online/fast/forward/4d/init_guru_PRE_PSI": {
     "accuracy-digits": {
-      "value": 8.276912752080234
+      "value": 8.28645809269101
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 5.285514248498657e-09
+      "value": 5.170611494520472e-09
     }
   },
   "nfst/serial/online/fast/forward/4d/init_guru_PRE_PSI_m_half": {
     "accuracy-digits": {
-      "value": 8.337610619800932
+      "value": 8.34307348628778
     },
     "bound-digits": {
       "value": 4.50871655230075
     },
     "max-error": {
-      "value": 4.596099056897174e-09
+      "value": 4.538648123997291e-09
     }
   }
 }
