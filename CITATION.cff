@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use NFFT3, please cite the paper below."
+title: "NFFT3: Nonequispaced fast Fourier transforms"
+type: software
+license: GPL-2.0-or-later
+repository-code: "https://github.com/NFFT/nfft"
+authors:
+  - family-names: Keiner
+    given-names: Jens
+  - family-names: Kunis
+    given-names: Stefan
+  - family-names: Potts
+    given-names: Daniel
+preferred-citation:
+  type: article
+  title: "Using NFFT 3 - a software library for various nonequispaced fast Fourier transforms"
+  authors:
+    - family-names: Keiner
+      given-names: Jens
+    - family-names: Kunis
+      given-names: Stefan
+    - family-names: Potts
+      given-names: Daniel
+  journal: "ACM Transactions on Mathematical Software"
+  volume: 36
+  start: 1
+  end: 30
+  year: 2009
+  doi: "10.1145/1555386.1555388"
