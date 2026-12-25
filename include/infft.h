@@ -291,7 +291,7 @@ typedef ptrdiff_t INT;
                           BS_POLY_DEG, (R)(n) * (R)(x)))
   #define PHI_RUN(dst,n,x,u,ax) \
     Y(cell_poly_run)((dst), ths->spline_coeffs + 1, ths->m, BS_POLY_DEG, \
-        NX_SUB(n, x, u))
+        NX_SUB(n, x, (u) + ths->m))
   #define WINDOW_HELP_INIT {ths->spline_coeffs = Y(bspline_poly_init)(ths->m);}
   #define WINDOW_HELP_FINALIZE {Y(free)(ths->spline_coeffs);}
   #if MANT_DIG == 113
@@ -334,7 +334,8 @@ typedef ptrdiff_t INT;
   #define PHI(n,x,ax) (Y(cell_poly_phi)(SP_POLY(ax), ths->m, SP_POLY_DEG, \
                          (R)(n) * (R)(x)))
   #define PHI_RUN(dst,n,x,u,ax) \
-    Y(cell_poly_run)((dst), SP_POLY(ax), ths->m, SP_POLY_DEG, NX_SUB(n, x, u))
+    Y(cell_poly_run)((dst), SP_POLY(ax), ths->m, SP_POLY_DEG, \
+        NX_SUB(n, x, (u) + ths->m))
   #define WINDOW_SIGMA_OK(sigma) CELL_POLY_SIGMA_OK(sigma)
   #define WINDOW_HELP_INIT \
     { \
@@ -402,7 +403,8 @@ typedef ptrdiff_t INT;
                          (R)(n) * (R)(x)))
   /* dst[l] = phi(x - (u + l)/n), l = 0 .. 2m+1. */
   #define PHI_RUN(dst,n,x,u,ax) \
-    Y(cell_poly_run)((dst), KB_POLY(ax), ths->m, KB_POLY_DEG, NX_SUB(n, x, u))
+    Y(cell_poly_run)((dst), KB_POLY(ax), ths->m, KB_POLY_DEG, \
+        NX_SUB(n, x, (u) + ths->m))
   #define WINDOW_HELP_INIT \
     { \
       int WINDOW_idx; \
@@ -1756,14 +1758,14 @@ R Y(bessel_i0_exp_scaled)(R x); /* exp(-x) * I0(x), in (0, 1] */
 #define CELL_POLY_RUN_BLOCK(B) \
   CELL_POLY_HORNER(B, dst + l, dst + 2 * p - 1 - l, coef + l, cs, h, s)
 
-/* dst[l] = phi(nx0 - l), l = 0 .. 2m+1, for a run anchored at the grid point
- * below the node, nx0 in [m, m + 1]. Tap l and tap 2m+1-l fall in mirror
- * cells, column l + 1, at s and -s. */
+/* dst[l] = phi(m + r - l), l = 0 .. 2m+1, r in [0, 1] the node's offset from
+ * the grid point below it. m + r would drop low bits of r. Tap l and tap
+ * 2m+1-l fall in mirror cells, column l + 1, at s and -s. */
 static inline void Y(cell_poly_run)(R *restrict dst, const R *restrict tab,
-    const INT m, const INT deg, const R nx0)
+    const INT m, const INT deg, const R r)
 {
   const INT p = m + 1, cs = CELL_POLY_COLS(m), h = CELL_POLY_HALF(deg);
-  const R s = nx0 - ((R)m + K(0.5));
+  const R s = r - K(0.5);
   const R *coef = tab + 1;
   INT l;
 
