@@ -216,7 +216,7 @@ jobs:
 
     - name: Autotools - Publish Test Report (serial)
       if: ${{ always() && hashFiles('tests/junit.xml') != '' }}
-      uses: ctrf-io/github-test-reporter@c2e2997afb89a9a515d83121ce7499e272630446 # v1
+      uses: ctrf-io/github-test-reporter@fdea40942e2afa76f3e6c21a5c411f934c2a0404 # v1
       with:
         report-path: './tests/junit.xml'
         integrations-config: |
@@ -237,7 +237,7 @@ jobs:
 
     - name: Autotools - Publish Test Report (threads)
       if: ${{ always() && hashFiles('tests/junit_threads.xml') != '' }}
-      uses: ctrf-io/github-test-reporter@c2e2997afb89a9a515d83121ce7499e272630446 # v1
+      uses: ctrf-io/github-test-reporter@fdea40942e2afa76f3e6c21a5c411f934c2a0404 # v1
       with:
         report-path: './tests/junit_threads.xml'
         integrations-config: |
